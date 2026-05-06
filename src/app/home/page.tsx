@@ -1,6 +1,6 @@
 'use client';
 import { useHydration } from '@/hooks/useHydration';
-import { Sidebar } from '@/components/layout/Sidebar';
+import { AppShell } from '@/components/layout/AppShell';
 import { TopBar } from '@/components/layout/TopBar';
 import { MessageList } from '@/components/chat/MessageList';
 import { Composer } from '@/components/chat/Composer';
@@ -29,21 +29,18 @@ export default function HomePage() {
   const showWelcome = messageCount === 0;
 
   return (
-    <div className="flex h-screen">
-      <Sidebar />
-      <div className="flex flex-1 flex-col">
-        <TopBar />
-        {!hasAnyKey ? (
-          <EmptyState />
-        ) : showWelcome ? (
-          <Welcome onSuggest={(t) => void sendMessage(t)} />
-        ) : (
-          <>
-            <MessageList key={activeId ?? 'empty'} />
-            <Composer />
-          </>
-        )}
-      </div>
-    </div>
+    <AppShell>
+      <TopBar />
+      {!hasAnyKey ? (
+        <EmptyState />
+      ) : showWelcome ? (
+        <Welcome onSuggest={(t) => void sendMessage(t)} />
+      ) : (
+        <>
+          <MessageList key={activeId ?? 'empty'} />
+          <Composer />
+        </>
+      )}
+    </AppShell>
   );
 }

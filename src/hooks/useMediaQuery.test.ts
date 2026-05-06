@@ -33,7 +33,7 @@ describe('useMediaQuery', () => {
     window.matchMedia = ((q: string) => {
       mql.media = q;
       return mql;
-    }) as typeof window.matchMedia;
+    }) as unknown as typeof window.matchMedia;
   });
 
   it('returns initial match', () => {

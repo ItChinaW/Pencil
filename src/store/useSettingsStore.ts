@@ -10,13 +10,17 @@ import {
 } from '@/lib/db/credentials';
 import { getSetting, setSetting } from '@/lib/db/settings';
 import { PRESETS } from '@/lib/providers/presets';
+import type { Locale } from '@/i18n/types';
+import { detectLocale } from '@/i18n/detect';
 
 interface SettingsState {
   hydrated: boolean;
   providers: Record<string, Credential>;
   customProviders: ProviderPreset[];
   selectedModel: ModelRef | null;
+  locale: Locale;
   hydrate: () => Promise<void>;
+  setLocale: (l: Locale) => Promise<void>;
   setApiKey: (providerId: string, apiKey: string) => Promise<void>;
   setBaseURL: (providerId: string, baseURL: string) => Promise<void>;
   toggleProvider: (providerId: string, enabled: boolean) => Promise<void>;
@@ -49,13 +53,15 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
   providers: {},
   customProviders: [],
   selectedModel: null,
+  locale: 'zh',
 
   hydrate: async () => {
     if (get().hydrated) return;
-    const [creds, selected, custom] = await Promise.all([
+    const [creds, selected, custom, savedLocale] = await Promise.all([
       listCredentials(),
       getSetting<ModelRef>('selectedModel'),
       getSetting<ProviderPreset[]>('customProviders'),
+      getSetting<Locale>('locale'),
     ]);
     const providers: Record<string, Credential> = {};
     for (const c of creds) providers[c.providerId] = c;
@@ -63,8 +69,14 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
       providers,
       selectedModel: selected ?? null,
       customProviders: custom ?? [],
+      locale: savedLocale ?? detectLocale(),
       hydrated: true,
     });
+  },
+
+  setLocale: async (l) => {
+    await setSetting('locale', l);
+    set({ locale: l });
   },
 
   setApiKey: async (providerId, apiKey) => {

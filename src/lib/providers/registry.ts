@@ -1,14 +1,14 @@
+import { anthropicAdapter } from './anthropic';
+import { geminiAdapter } from './gemini';
 import { openaiCompatibleAdapter } from './openai-compatible';
 import type { AdapterId, ProviderAdapter } from './types';
 
-const ADAPTERS: Record<AdapterId, ProviderAdapter | null> = {
+const ADAPTERS: Record<AdapterId, ProviderAdapter> = {
   'openai-compatible': openaiCompatibleAdapter,
-  anthropic: null,
-  gemini: null,
+  anthropic: anthropicAdapter,
+  gemini: geminiAdapter,
 };
 
 export function getAdapter(id: AdapterId): ProviderAdapter {
-  const a = ADAPTERS[id];
-  if (!a) throw new Error(`Adapter not implemented in M1: ${id}`);
-  return a;
+  return ADAPTERS[id];
 }

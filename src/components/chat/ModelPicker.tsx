@@ -8,11 +8,14 @@ export function ModelPicker() {
   const [open, setOpen] = useState(false);
   const selected = useSettingsStore((s) => s.selectedModel);
   const providers = useSettingsStore((s) => s.providers);
+  const customProviders = useSettingsStore((s) => s.customProviders);
   const selectModel = useSettingsStore((s) => s.selectModel);
+
+  const allPresets = [...PRESETS, ...customProviders];
 
   const label = (() => {
     if (!selected) return '选择模型';
-    const preset = PRESETS.find((p) => p.id === selected.providerId);
+    const preset = allPresets.find((p) => p.id === selected.providerId);
     if (!preset) return selected.modelId;
     const m = preset.models.find((x) => x.id === selected.modelId);
     return `${preset.name} · ${m?.name ?? selected.modelId}`;
@@ -20,11 +23,7 @@ export function ModelPicker() {
 
   const enabled = (id: string) => Boolean(providers[id]?.apiKey && providers[id]?.enabled);
 
-  const allModels = PRESETS.flatMap((p) => {
-    const customs = providers[p.id]?.customModels ?? [];
-    const list = [...p.models, ...customs];
-    return list.map((m) => ({ preset: p, model: m }));
-  });
+  const allModels = allPresets.flatMap((p) => p.models.map((m) => ({ preset: p, model: m })));
 
   return (
     <div className="relative">

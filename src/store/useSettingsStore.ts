@@ -1,5 +1,7 @@
 import { create } from 'zustand';
+import { v4 as uuid } from 'uuid';
 import type { Credential, ModelRef } from '@/types';
+import type { ProviderPreset } from '@/lib/providers/types';
 import {
   deleteCredential,
   getCredential,
@@ -7,10 +9,12 @@ import {
   upsertCredential,
 } from '@/lib/db/credentials';
 import { getSetting, setSetting } from '@/lib/db/settings';
+import { PRESETS } from '@/lib/providers/presets';
 
 interface SettingsState {
   hydrated: boolean;
   providers: Record<string, Credential>;
+  customProviders: ProviderPreset[];
   selectedModel: ModelRef | null;
   hydrate: () => Promise<void>;
   setApiKey: (providerId: string, apiKey: string) => Promise<void>;
@@ -18,22 +22,41 @@ interface SettingsState {
   toggleProvider: (providerId: string, enabled: boolean) => Promise<void>;
   removeProvider: (providerId: string) => Promise<void>;
   selectModel: (ref: ModelRef) => Promise<void>;
+  addCustomProvider: (input: { name: string; baseURL?: string }) => Promise<string>;
+  updateCustomProvider: (
+    id: string,
+    patch: Partial<Pick<ProviderPreset, 'name' | 'baseURL'>>,
+  ) => Promise<void>;
+  removeCustomProvider: (id: string) => Promise<void>;
+  addCustomModel: (providerId: string, model: { id: string; name: string }) => Promise<void>;
+  removeCustomModel: (providerId: string, modelId: string) => Promise<void>;
+}
+
+async function persistCustom(list: ProviderPreset[]): Promise<void> {
+  await setSetting('customProviders', list);
 }
 
 export const useSettingsStore = create<SettingsState>((set, get) => ({
   hydrated: false,
   providers: {},
+  customProviders: [],
   selectedModel: null,
 
   hydrate: async () => {
     if (get().hydrated) return;
-    const [creds, selected] = await Promise.all([
+    const [creds, selected, custom] = await Promise.all([
       listCredentials(),
       getSetting<ModelRef>('selectedModel'),
+      getSetting<ProviderPreset[]>('customProviders'),
     ]);
     const providers: Record<string, Credential> = {};
     for (const c of creds) providers[c.providerId] = c;
-    set({ providers, selectedModel: selected ?? null, hydrated: true });
+    set({
+      providers,
+      selectedModel: selected ?? null,
+      customProviders: custom ?? [],
+      hydrated: true,
+    });
   },
 
   setApiKey: async (providerId, apiKey) => {
@@ -79,4 +102,64 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
     await setSetting('selectedModel', ref);
     set({ selectedModel: ref });
   },
+
+  addCustomProvider: async ({ name, baseURL }) => {
+    const id = `custom:${uuid()}`;
+    const preset: ProviderPreset = {
+      id,
+      name,
+      adapter: 'openai-compatible',
+      baseURL: baseURL ?? '',
+      keyURL: '',
+      models: [],
+    };
+    const next = [...get().customProviders, preset];
+    await persistCustom(next);
+    set({ customProviders: next });
+    return id;
+  },
+
+  updateCustomProvider: async (id, patch) => {
+    const next = get().customProviders.map((p) => (p.id === id ? { ...p, ...patch } : p));
+    await persistCustom(next);
+    set({ customProviders: next });
+  },
+
+  removeCustomProvider: async (id) => {
+    const next = get().customProviders.filter((p) => p.id !== id);
+    await persistCustom(next);
+    await deleteCredential(id);
+    set((s) => {
+      const rest = { ...s.providers };
+      delete rest[id];
+      return { customProviders: next, providers: rest };
+    });
+  },
+
+  addCustomModel: async (providerId, model) => {
+    const next = get().customProviders.map((p) =>
+      p.id === providerId
+        ? { ...p, models: [...p.models.filter((m) => m.id !== model.id), model] }
+        : p,
+    );
+    await persistCustom(next);
+    set({ customProviders: next });
+  },
+
+  removeCustomModel: async (providerId, modelId) => {
+    const next = get().customProviders.map((p) =>
+      p.id === providerId ? { ...p, models: p.models.filter((m) => m.id !== modelId) } : p,
+    );
+    await persistCustom(next);
+    set({ customProviders: next });
+  },
 }));
+
+export function getEffectivePreset(
+  providerId: string,
+  customProviders: ProviderPreset[],
+): ProviderPreset | undefined {
+  return (
+    PRESETS.find((p) => p.id === providerId) ?? customProviders.find((p) => p.id === providerId)
+  );
+}

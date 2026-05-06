@@ -8,8 +8,7 @@ import {
   touchConversation,
 } from '@/lib/db/conversations';
 import { appendMessage, listMessages, updateMessage } from '@/lib/db/messages';
-import { useSettingsStore } from './useSettingsStore';
-import { getPreset } from '@/lib/providers/presets';
+import { getEffectivePreset, useSettingsStore } from './useSettingsStore';
 import { getAdapter } from '@/lib/providers/registry';
 import type { ChatMessage } from '@/lib/providers/types';
 
@@ -97,7 +96,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
     if (!settings.selectedModel) throw new Error('未选择模型');
     const cred = settings.providers[settings.selectedModel.providerId];
     if (!cred?.apiKey) throw new Error('未配置 API Key');
-    const preset = getPreset(settings.selectedModel.providerId);
+    const preset = getEffectivePreset(settings.selectedModel.providerId, settings.customProviders);
     if (!preset) throw new Error('未知 provider');
 
     let convId = get().activeConversationId;

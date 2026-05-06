@@ -1,9 +1,12 @@
 'use client';
 import Link from 'next/link';
-import { Plus, Settings as SettingsIcon, Trash2 } from 'lucide-react';
+import { Loader2, Plus, Settings as SettingsIcon, Sparkles, Trash2 } from 'lucide-react';
+import { useState } from 'react';
 import { useChatStore } from '@/store/useChatStore';
 import { Button } from '@/components/ui/Button';
 import { LocaleSwitcher } from '@/components/i18n/LocaleSwitcher';
+import { showError, showSuccess } from '@/components/ui/Toast';
+import { generateTitle } from '@/lib/title/generate';
 import { useT } from '@/i18n';
 
 export function Sidebar() {
@@ -14,7 +17,22 @@ export function Sidebar() {
     newConversation,
     selectConversation,
     deleteConversation,
+    renameConversation,
   } = useChatStore();
+  const [titlingId, setTitlingId] = useState<string | null>(null);
+
+  const onAutoTitle = async (id: string) => {
+    setTitlingId(id);
+    try {
+      const title = await generateTitle(id);
+      await renameConversation(id, title);
+      showSuccess(t('sidebar.autoTitle.success'));
+    } catch (e) {
+      showError(t('sidebar.autoTitle.failed', { message: (e as Error).message }));
+    } finally {
+      setTitlingId(null);
+    }
+  };
 
   return (
     <aside className="flex h-full w-60 flex-col border-r border-border bg-muted/30">
@@ -46,9 +64,25 @@ export function Sidebar() {
                 {c.title}
               </button>
               <button
+                onClick={(e) => {
+                  e.stopPropagation();
+                  void onAutoTitle(c.id);
+                }}
+                disabled={titlingId === c.id}
+                aria-label={t('sidebar.autoTitle')}
+                title={t('sidebar.autoTitle')}
+                className="ml-1 hidden text-muted-foreground hover:text-foreground disabled:opacity-50 group-hover:block"
+              >
+                {titlingId === c.id ? (
+                  <Loader2 size={14} className="animate-spin" />
+                ) : (
+                  <Sparkles size={14} />
+                )}
+              </button>
+              <button
                 onClick={() => void deleteConversation(c.id)}
                 aria-label={t('common.delete')}
-                className="ml-2 hidden text-muted-foreground hover:text-destructive group-hover:block"
+                className="ml-1 hidden text-muted-foreground hover:text-destructive group-hover:block"
               >
                 <Trash2 size={14} />
               </button>

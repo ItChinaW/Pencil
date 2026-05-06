@@ -2,6 +2,8 @@
 @tailwind components;
 @tailwind utilities;
 
+@import 'katex/dist/katex.min.css';
+
 :root {
   --background: 0 0% 100%;
   --foreground: 222 47% 11%;
@@ -21,10 +23,5 @@ body {
 body {
   background: hsl(var(--background));
   color: hsl(var(--foreground));
-  font-family:
-    -apple-system,
-    BlinkMacSystemFont,
-    'Segoe UI',
-    Roboto,
-    sans-serif;
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
 }

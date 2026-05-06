@@ -3,6 +3,7 @@ import { Copy, RefreshCw } from 'lucide-react';
 import { memo, useState } from 'react';
 import type { Message } from '@/types';
 import { useChatStore } from '@/store/useChatStore';
+import { MarkdownRenderer } from '@/lib/markdown/MarkdownRenderer';
 
 export const MessageBubble = memo(function MessageBubble({ msg }: { msg: Message }) {
   const isUser = msg.role === 'user';
@@ -22,10 +23,14 @@ export const MessageBubble = memo(function MessageBubble({ msg }: { msg: Message
           isUser ? 'bg-primary text-primary-foreground' : 'bg-muted'
         }`}
       >
-        <pre className="whitespace-pre-wrap break-words font-sans">
-          {msg.content}
-          {msg.status === 'streaming' && <span className="ml-0.5 animate-pulse">▌</span>}
-        </pre>
+        {msg.status === 'streaming' || msg.role === 'user' ? (
+          <pre className="whitespace-pre-wrap break-words font-sans">
+            {msg.content}
+            {msg.status === 'streaming' && <span className="ml-0.5 animate-pulse">▌</span>}
+          </pre>
+        ) : (
+          <MarkdownRenderer content={msg.content} />
+        )}
         {msg.status === 'error' && (
           <p className="mt-1 text-xs text-destructive">出错：{msg.errorMessage}</p>
         )}

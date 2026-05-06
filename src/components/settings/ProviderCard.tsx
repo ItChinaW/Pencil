@@ -1,16 +1,48 @@
 'use client';
-import { ExternalLink, Eye, EyeOff } from 'lucide-react';
+import { ExternalLink, Eye, EyeOff, RefreshCw, X } from 'lucide-react';
 import { useState } from 'react';
 import { Input } from '@/components/ui/Input';
 import { Button } from '@/components/ui/Button';
 import { useSettingsStore } from '@/store/useSettingsStore';
+import { fetchOpenAIModels } from '@/lib/providers/fetch-models';
 import type { ProviderPreset } from '@/lib/providers/types';
 
 export function ProviderCard({ preset }: { preset: ProviderPreset }) {
   const cred = useSettingsStore((s) => s.providers[preset.id]);
   const setApiKey = useSettingsStore((s) => s.setApiKey);
   const setBaseURL = useSettingsStore((s) => s.setBaseURL);
+  const setBuiltinCustomModels = useSettingsStore((s) => s.setBuiltinCustomModels);
   const [show, setShow] = useState(false);
+  const [fetching, setFetching] = useState(false);
+  const [fetchMsg, setFetchMsg] = useState<string | null>(null);
+
+  const isOpenAICompat = preset.adapter === 'openai-compatible';
+  const customModels = cred?.customModels ?? [];
+
+  const onFetchModels = async () => {
+    if (!cred?.apiKey) {
+      setFetchMsg('请先填入 API Key');
+      return;
+    }
+    setFetching(true);
+    setFetchMsg(null);
+    try {
+      const list = await fetchOpenAIModels(cred.baseURL || preset.baseURL, cred.apiKey);
+      await setBuiltinCustomModels(preset.id, list);
+      setFetchMsg(`拉取成功，新增 ${list.length} 个模型`);
+    } catch (e) {
+      setFetchMsg((e as Error).message);
+    } finally {
+      setFetching(false);
+    }
+  };
+
+  const onRemoveModel = async (modelId: string) => {
+    await setBuiltinCustomModels(
+      preset.id,
+      customModels.filter((m) => m.id !== modelId),
+    );
+  };
 
   return (
     <section className="rounded-lg border border-border bg-background p-4">
@@ -43,7 +75,7 @@ export function ProviderCard({ preset }: { preset: ProviderPreset }) {
         </div>
       </label>
 
-      <label className="block">
+      <label className="mb-3 block">
         <span className="mb-1 block text-xs text-muted-foreground">
           Base URL（可选，留空使用默认 {preset.baseURL || '需自行填写'}）
         </span>
@@ -54,11 +86,47 @@ export function ProviderCard({ preset }: { preset: ProviderPreset }) {
         />
       </label>
 
+      <div className="mb-2 flex items-center justify-between">
+        <span className="text-xs text-muted-foreground">模型</span>
+        {isOpenAICompat && (
+          <Button
+            variant="ghost"
+            onClick={() => void onFetchModels()}
+            disabled={fetching}
+            aria-label="拉取模型列表"
+          >
+            <RefreshCw size={14} className={fetching ? 'animate-spin' : ''} /> 拉取模型列表
+          </Button>
+        )}
+      </div>
+
       {preset.models.length > 0 && (
-        <div className="mt-3 text-xs text-muted-foreground">
-          内置模型：{preset.models.map((m) => m.name).join('、')}
+        <div className="mb-2 text-xs text-muted-foreground">
+          内置：{preset.models.map((m) => m.name).join('、')}
         </div>
       )}
+
+      {customModels.length > 0 && (
+        <div className="flex flex-wrap gap-2">
+          {customModels.map((m) => (
+            <span
+              key={m.id}
+              className="inline-flex items-center gap-1 rounded-md bg-muted px-2 py-1 text-xs"
+            >
+              {m.id}
+              <button
+                onClick={() => void onRemoveModel(m.id)}
+                aria-label={`删除 ${m.id}`}
+                className="text-muted-foreground hover:text-destructive"
+              >
+                <X size={12} />
+              </button>
+            </span>
+          ))}
+        </div>
+      )}
+
+      {fetchMsg && <p className="mt-2 text-xs text-muted-foreground">{fetchMsg}</p>}
     </section>
   );
 }

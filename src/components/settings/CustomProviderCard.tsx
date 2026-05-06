@@ -1,9 +1,10 @@
 'use client';
-import { Eye, EyeOff, Plus, Trash2, X } from 'lucide-react';
+import { Eye, EyeOff, Plus, RefreshCw, Trash2, X } from 'lucide-react';
 import { useState } from 'react';
 import { Input } from '@/components/ui/Input';
 import { Button } from '@/components/ui/Button';
 import { useSettingsStore } from '@/store/useSettingsStore';
+import { fetchOpenAIModels } from '@/lib/providers/fetch-models';
 import type { ProviderPreset } from '@/lib/providers/types';
 
 export function CustomProviderCard({ preset }: { preset: ProviderPreset }) {
@@ -14,20 +15,49 @@ export function CustomProviderCard({ preset }: { preset: ProviderPreset }) {
   const removeCustomProvider = useSettingsStore((s) => s.removeCustomProvider);
   const addCustomModel = useSettingsStore((s) => s.addCustomModel);
   const removeCustomModel = useSettingsStore((s) => s.removeCustomModel);
+  const setCustomProviderModels = useSettingsStore((s) => s.setCustomProviderModels);
 
   const [show, setShow] = useState(false);
   const [newModelId, setNewModelId] = useState('');
+  const [newModelName, setNewModelName] = useState('');
+  const [fetching, setFetching] = useState(false);
+  const [fetchMsg, setFetchMsg] = useState<string | null>(null);
 
   const onAddModel = async () => {
     const id = newModelId.trim();
     if (!id) return;
-    await addCustomModel(preset.id, { id, name: id });
+    const name = newModelName.trim() || id;
+    await addCustomModel(preset.id, { id, name });
     setNewModelId('');
+    setNewModelName('');
   };
 
   const onDelete = async () => {
     if (!confirm(`删除自定义 provider "${preset.name}"？`)) return;
     await removeCustomProvider(preset.id);
+  };
+
+  const onFetchModels = async () => {
+    const baseURL = cred?.baseURL || preset.baseURL;
+    if (!baseURL) {
+      setFetchMsg('请先填入 Base URL');
+      return;
+    }
+    if (!cred?.apiKey) {
+      setFetchMsg('请先填入 API Key');
+      return;
+    }
+    setFetching(true);
+    setFetchMsg(null);
+    try {
+      const list = await fetchOpenAIModels(baseURL, cred.apiKey);
+      await setCustomProviderModels(preset.id, list);
+      setFetchMsg(`拉取成功，共 ${list.length} 个模型`);
+    } catch (e) {
+      setFetchMsg((e as Error).message);
+    } finally {
+      setFetching(false);
+    }
   };
 
   return (
@@ -75,46 +105,64 @@ export function CustomProviderCard({ preset }: { preset: ProviderPreset }) {
         </div>
       </label>
 
-      <div>
-        <span className="mb-1 block text-xs text-muted-foreground">模型 ID 列表</span>
-        <div className="mb-2 flex flex-wrap gap-2">
-          {preset.models.length === 0 ? (
-            <span className="text-xs text-muted-foreground">尚未添加模型</span>
-          ) : (
-            preset.models.map((m) => (
-              <span
-                key={m.id}
-                className="inline-flex items-center gap-1 rounded-md bg-muted px-2 py-1 text-xs"
-              >
-                {m.id}
-                <button
-                  onClick={() => void removeCustomModel(preset.id, m.id)}
-                  aria-label={`删除模型 ${m.id}`}
-                  className="text-muted-foreground hover:text-destructive"
-                >
-                  <X size={12} />
-                </button>
-              </span>
-            ))
-          )}
-        </div>
-        <div className="flex gap-2">
-          <Input
-            value={newModelId}
-            onChange={(e) => setNewModelId(e.target.value)}
-            placeholder="例如 gpt-4o-mini"
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') {
-                e.preventDefault();
-                void onAddModel();
-              }
-            }}
-          />
-          <Button variant="ghost" onClick={() => void onAddModel()} aria-label="添加模型">
-            <Plus size={16} />
-          </Button>
-        </div>
+      <div className="mb-2 flex items-center justify-between">
+        <span className="text-xs text-muted-foreground">模型 ID 列表</span>
+        <Button
+          variant="ghost"
+          onClick={() => void onFetchModels()}
+          disabled={fetching}
+          aria-label="拉取模型列表"
+        >
+          <RefreshCw size={14} className={fetching ? 'animate-spin' : ''} /> 拉取模型列表
+        </Button>
       </div>
+
+      <div className="mb-2 flex flex-wrap gap-2">
+        {preset.models.length === 0 ? (
+          <span className="text-xs text-muted-foreground">尚未添加模型</span>
+        ) : (
+          preset.models.map((m) => (
+            <span
+              key={m.id}
+              className="inline-flex items-center gap-1 rounded-md bg-muted px-2 py-1 text-xs"
+              title={m.id}
+            >
+              {m.name}
+              <button
+                onClick={() => void removeCustomModel(preset.id, m.id)}
+                aria-label={`删除模型 ${m.id}`}
+                className="text-muted-foreground hover:text-destructive"
+              >
+                <X size={12} />
+              </button>
+            </span>
+          ))
+        )}
+      </div>
+
+      <div className="flex gap-2">
+        <Input
+          value={newModelId}
+          onChange={(e) => setNewModelId(e.target.value)}
+          placeholder="模型 ID（必填，例 gpt-4o-mini）"
+        />
+        <Input
+          value={newModelName}
+          onChange={(e) => setNewModelName(e.target.value)}
+          placeholder="显示名称（可选）"
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') {
+              e.preventDefault();
+              void onAddModel();
+            }
+          }}
+        />
+        <Button variant="ghost" onClick={() => void onAddModel()} aria-label="添加模型">
+          <Plus size={16} />
+        </Button>
+      </div>
+
+      {fetchMsg && <p className="mt-2 text-xs text-muted-foreground">{fetchMsg}</p>}
     </section>
   );
 }

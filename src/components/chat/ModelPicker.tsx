@@ -23,7 +23,16 @@ export function ModelPicker() {
 
   const enabled = (id: string) => Boolean(providers[id]?.apiKey && providers[id]?.enabled);
 
-  const allModels = allPresets.flatMap((p) => p.models.map((m) => ({ preset: p, model: m })));
+  const allModels = allPresets.flatMap((p) => {
+    const extra = providers[p.id]?.customModels ?? [];
+    const seen = new Set<string>();
+    const merged = [...p.models, ...extra].filter((m) => {
+      if (seen.has(m.id)) return false;
+      seen.add(m.id);
+      return true;
+    });
+    return merged.map((m) => ({ preset: p, model: m }));
+  });
 
   return (
     <div className="relative">

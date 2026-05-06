@@ -22,6 +22,14 @@ interface SettingsState {
   toggleProvider: (providerId: string, enabled: boolean) => Promise<void>;
   removeProvider: (providerId: string) => Promise<void>;
   selectModel: (ref: ModelRef) => Promise<void>;
+  setBuiltinCustomModels: (
+    providerId: string,
+    models: { id: string; name: string }[],
+  ) => Promise<void>;
+  setCustomProviderModels: (
+    providerId: string,
+    models: { id: string; name: string }[],
+  ) => Promise<void>;
   addCustomProvider: (input: { name: string; baseURL?: string }) => Promise<string>;
   updateCustomProvider: (
     id: string,
@@ -101,6 +109,23 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
   selectModel: async (ref) => {
     await setSetting('selectedModel', ref);
     set({ selectedModel: ref });
+  },
+
+  setBuiltinCustomModels: async (providerId, models) => {
+    const existing = (await getCredential(providerId)) ?? {
+      providerId,
+      apiKey: '',
+      enabled: true,
+    };
+    const next: Credential = { ...existing, customModels: models };
+    await upsertCredential(next);
+    set((s) => ({ providers: { ...s.providers, [providerId]: next } }));
+  },
+
+  setCustomProviderModels: async (providerId, models) => {
+    const next = get().customProviders.map((p) => (p.id === providerId ? { ...p, models } : p));
+    await persistCustom(next);
+    set({ customProviders: next });
   },
 
   addCustomProvider: async ({ name, baseURL }) => {

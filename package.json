@@ -60,8 +60,13 @@
     "vitest": "^2.1.6"
   },
   "lint-staged": {
-    "*.{ts,tsx,js,mjs}": ["eslint --fix", "prettier --write"],
-    "*.{json,md,css}": ["prettier --write"]
+    "*.{ts,tsx,js,mjs}": [
+      "eslint --fix",
+      "prettier --write"
+    ],
+    "*.{json,md,css}": [
+      "prettier --write"
+    ]
   },
   "engines": {
     "node": ">=20"

@@ -4,6 +4,7 @@ import { ChevronLeft, Plus } from 'lucide-react';
 import { useHydration } from '@/hooks/useHydration';
 import { ProviderCard } from '@/components/settings/ProviderCard';
 import { CustomProviderCard } from '@/components/settings/CustomProviderCard';
+import { DangerZone } from '@/components/settings/DangerZone';
 import { Button } from '@/components/ui/Button';
 import { PRESETS } from '@/lib/providers/presets';
 import { useSettingsStore } from '@/store/useSettingsStore';
@@ -56,6 +57,10 @@ export default function SettingsPage() {
         ) : (
           customProviders.map((p) => <CustomProviderCard key={p.id} preset={p} />)
         )}
+      </div>
+
+      <div className="mt-8">
+        <DangerZone />
       </div>
     </div>
   );

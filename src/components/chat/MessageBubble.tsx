@@ -4,8 +4,10 @@ import { memo, useState } from 'react';
 import type { Message } from '@/types';
 import { useChatStore } from '@/store/useChatStore';
 import { MarkdownRenderer } from '@/lib/markdown/MarkdownRenderer';
+import { useT } from '@/i18n';
 
 export const MessageBubble = memo(function MessageBubble({ msg }: { msg: Message }) {
+  const t = useT();
   const isUser = msg.role === 'user';
   const retry = useChatStore((s) => s.retryMessage);
   const [copied, setCopied] = useState(false);
@@ -32,15 +34,21 @@ export const MessageBubble = memo(function MessageBubble({ msg }: { msg: Message
           <MarkdownRenderer content={msg.content} />
         )}
         {msg.status === 'error' && (
-          <p className="mt-1 text-xs text-destructive">出错：{msg.errorMessage}</p>
+          <p className="mt-1 text-xs text-destructive">
+            {t('error.unknown')}：{msg.errorMessage}
+          </p>
         )}
         <div className="mt-1 flex gap-2 opacity-0 transition group-hover:opacity-100">
-          <button onClick={() => void onCopy()} aria-label="复制" className="text-xs">
-            <Copy size={12} className="inline" /> {copied ? '已复制' : '复制'}
+          <button onClick={() => void onCopy()} aria-label={t('common.copy')} className="text-xs">
+            <Copy size={12} className="inline" /> {copied ? t('common.copied') : t('common.copy')}
           </button>
           {msg.role === 'assistant' && msg.status === 'error' && (
-            <button onClick={() => void retry(msg.id)} aria-label="重试" className="text-xs">
-              <RefreshCw size={12} className="inline" /> 重试
+            <button
+              onClick={() => void retry(msg.id)}
+              aria-label={t('common.retry')}
+              className="text-xs"
+            >
+              <RefreshCw size={12} className="inline" /> {t('common.retry')}
             </button>
           )}
         </div>

@@ -7,8 +7,10 @@ import { useSettingsStore } from '@/store/useSettingsStore';
 import { fetchOpenAIModels } from '@/lib/providers/fetch-models';
 import { testConnection } from '@/lib/providers/test-connection';
 import type { ProviderPreset } from '@/lib/providers/types';
+import { useT } from '@/i18n';
 
 export function CustomProviderCard({ preset }: { preset: ProviderPreset }) {
+  const t = useT();
   const cred = useSettingsStore((s) => s.providers[preset.id]);
   const setApiKey = useSettingsStore((s) => s.setApiKey);
   const setBaseURL = useSettingsStore((s) => s.setBaseURL);
@@ -28,24 +30,24 @@ export function CustomProviderCard({ preset }: { preset: ProviderPreset }) {
 
   const onTest = async () => {
     if (!cred?.apiKey) {
-      setTestMsg('请先填入 API Key');
+      setTestMsg(t('settings.needKey'));
       return;
     }
     const baseURL = cred?.baseURL || preset.baseURL;
     if (!baseURL) {
-      setTestMsg('请先填入 Base URL');
+      setTestMsg(t('settings.needBaseURL'));
       return;
     }
     const modelId = preset.models[0]?.id;
     if (!modelId) {
-      setTestMsg('请先添加至少一个模型');
+      setTestMsg(t('settings.needModel'));
       return;
     }
     setTesting(true);
     setTestMsg(null);
     const res = await testConnection(preset, cred.apiKey, baseURL, modelId);
     setTesting(false);
-    setTestMsg(res.ok ? '✓ 连接正常' : `✗ ${res.message}`);
+    setTestMsg(res.ok ? t('settings.testOk') : `✗ ${res.message}`);
   };
 
   const onAddModel = async () => {
@@ -58,18 +60,18 @@ export function CustomProviderCard({ preset }: { preset: ProviderPreset }) {
   };
 
   const onDelete = async () => {
-    if (!confirm(`删除自定义 provider "${preset.name}"？`)) return;
+    if (!confirm(`${t('common.delete')} "${preset.name}"?`)) return;
     await removeCustomProvider(preset.id);
   };
 
   const onFetchModels = async () => {
     const baseURL = cred?.baseURL || preset.baseURL;
     if (!baseURL) {
-      setFetchMsg('请先填入 Base URL');
+      setFetchMsg(t('settings.needBaseURL'));
       return;
     }
     if (!cred?.apiKey) {
-      setFetchMsg('请先填入 API Key');
+      setFetchMsg(t('settings.needKey'));
       return;
     }
     setFetching(true);
@@ -77,7 +79,7 @@ export function CustomProviderCard({ preset }: { preset: ProviderPreset }) {
     try {
       const list = await fetchOpenAIModels(baseURL, cred.apiKey);
       await setCustomProviderModels(preset.id, list);
-      setFetchMsg(`拉取成功，共 ${list.length} 个模型`);
+      setFetchMsg(t('settings.fetchOk', { count: String(list.length) }));
     } catch (e) {
       setFetchMsg((e as Error).message);
     } finally {
@@ -131,18 +133,19 @@ export function CustomProviderCard({ preset }: { preset: ProviderPreset }) {
       </label>
 
       <div className="mb-2 flex items-center justify-between">
-        <span className="text-xs text-muted-foreground">模型 ID 列表</span>
+        <span className="text-xs text-muted-foreground">Models</span>
         <div className="flex items-center gap-1">
           <Button variant="ghost" onClick={() => void onTest()} disabled={testing}>
-            {testing ? '测试中…' : '测试连接'}
+            {testing ? t('settings.testing') : t('settings.testConnection')}
           </Button>
           <Button
             variant="ghost"
             onClick={() => void onFetchModels()}
             disabled={fetching}
-            aria-label="拉取模型列表"
+            aria-label={t('settings.fetchModels')}
           >
-            <RefreshCw size={14} className={fetching ? 'animate-spin' : ''} /> 拉取模型列表
+            <RefreshCw size={14} className={fetching ? 'animate-spin' : ''} />{' '}
+            {t('settings.fetchModels')}
           </Button>
         </div>
       </div>

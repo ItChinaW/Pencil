@@ -2,8 +2,10 @@
 import { ArrowUp, Mic, Plus, Square } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { useChatStore } from '@/store/useChatStore';
+import { useT } from '@/i18n';
 
 export function Composer() {
+  const t = useT();
   const [text, setText] = useState('');
   const composing = useRef(false);
   const sendMessage = useChatStore((s) => s.sendMessage);
@@ -25,7 +27,7 @@ export function Composer() {
   };
 
   return (
-    <div className="px-4 py-3">
+    <div className="px-3 pb-[max(env(safe-area-inset-bottom),0.75rem)] pt-3 md:px-4 md:py-3">
       <div className="mx-auto flex w-full max-w-2xl flex-col gap-2 rounded-2xl border border-border bg-background p-3 shadow-sm">
         <textarea
           value={text}
@@ -33,7 +35,7 @@ export function Composer() {
           onKeyDown={onKeyDown}
           onCompositionStart={() => (composing.current = true)}
           onCompositionEnd={() => (composing.current = false)}
-          placeholder="发送消息给 Pencil"
+          placeholder={t('composer.placeholder')}
           rows={1}
           className="max-h-[200px] min-h-[28px] w-full resize-none bg-transparent p-1 text-sm outline-none"
         />
@@ -61,7 +63,7 @@ export function Composer() {
               <button
                 type="button"
                 onClick={stop}
-                aria-label="停止"
+                aria-label={t('composer.stop')}
                 className="flex size-8 items-center justify-center rounded-full bg-destructive text-white hover:opacity-90"
               >
                 <Square size={14} />
@@ -71,7 +73,7 @@ export function Composer() {
                 type="button"
                 onClick={() => void onSend()}
                 disabled={!text.trim()}
-                aria-label="发送"
+                aria-label={t('composer.send')}
                 className="flex size-8 items-center justify-center rounded-full bg-primary text-primary-foreground transition disabled:bg-muted disabled:text-muted-foreground"
               >
                 <ArrowUp size={18} />

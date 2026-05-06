@@ -7,8 +7,10 @@ import { useSettingsStore } from '@/store/useSettingsStore';
 import { fetchOpenAIModels } from '@/lib/providers/fetch-models';
 import { testConnection } from '@/lib/providers/test-connection';
 import type { ProviderPreset } from '@/lib/providers/types';
+import { useT } from '@/i18n';
 
 export function ProviderCard({ preset }: { preset: ProviderPreset }) {
+  const t = useT();
   const cred = useSettingsStore((s) => s.providers[preset.id]);
   const setApiKey = useSettingsStore((s) => s.setApiKey);
   const setBaseURL = useSettingsStore((s) => s.setBaseURL);
@@ -24,7 +26,7 @@ export function ProviderCard({ preset }: { preset: ProviderPreset }) {
 
   const onFetchModels = async () => {
     if (!cred?.apiKey) {
-      setFetchMsg('请先填入 API Key');
+      setFetchMsg(t('settings.needKey'));
       return;
     }
     setFetching(true);
@@ -32,7 +34,7 @@ export function ProviderCard({ preset }: { preset: ProviderPreset }) {
     try {
       const list = await fetchOpenAIModels(cred.baseURL || preset.baseURL, cred.apiKey);
       await setBuiltinCustomModels(preset.id, list);
-      setFetchMsg(`拉取成功，新增 ${list.length} 个模型`);
+      setFetchMsg(t('settings.fetchOk', { count: String(list.length) }));
     } catch (e) {
       setFetchMsg((e as Error).message);
     } finally {
@@ -42,19 +44,19 @@ export function ProviderCard({ preset }: { preset: ProviderPreset }) {
 
   const onTest = async () => {
     if (!cred?.apiKey) {
-      setTestMsg('请先填入 API Key');
+      setTestMsg(t('settings.needKey'));
       return;
     }
     const modelId = preset.models[0]?.id ?? customModels[0]?.id;
     if (!modelId) {
-      setTestMsg('请先添加至少一个模型');
+      setTestMsg(t('settings.needModel'));
       return;
     }
     setTesting(true);
     setTestMsg(null);
     const res = await testConnection(preset, cred.apiKey, cred.baseURL || preset.baseURL, modelId);
     setTesting(false);
-    setTestMsg(res.ok ? '✓ 连接正常' : `✗ ${res.message}`);
+    setTestMsg(res.ok ? t('settings.testOk') : `✗ ${res.message}`);
   };
 
   const onRemoveModel = async (modelId: string) => {
@@ -89,7 +91,7 @@ export function ProviderCard({ preset }: { preset: ProviderPreset }) {
             onChange={(e) => void setApiKey(preset.id, e.target.value)}
             placeholder="sk-..."
           />
-          <Button variant="ghost" onClick={() => setShow((v) => !v)} aria-label="切换显示">
+          <Button variant="ghost" onClick={() => setShow((v) => !v)} aria-label="toggle">
             {show ? <EyeOff size={16} /> : <Eye size={16} />}
           </Button>
         </div>
@@ -107,19 +109,20 @@ export function ProviderCard({ preset }: { preset: ProviderPreset }) {
       </label>
 
       <div className="mb-2 flex items-center justify-between">
-        <span className="text-xs text-muted-foreground">模型</span>
+        <span className="text-xs text-muted-foreground">Models</span>
         <div className="flex items-center gap-1">
           <Button variant="ghost" onClick={() => void onTest()} disabled={testing}>
-            {testing ? '测试中…' : '测试连接'}
+            {testing ? t('settings.testing') : t('settings.testConnection')}
           </Button>
           {isOpenAICompat && (
             <Button
               variant="ghost"
               onClick={() => void onFetchModels()}
               disabled={fetching}
-              aria-label="拉取模型列表"
+              aria-label={t('settings.fetchModels')}
             >
-              <RefreshCw size={14} className={fetching ? 'animate-spin' : ''} /> 拉取模型列表
+              <RefreshCw size={14} className={fetching ? 'animate-spin' : ''} />{' '}
+              {t('settings.fetchModels')}
             </Button>
           )}
         </div>

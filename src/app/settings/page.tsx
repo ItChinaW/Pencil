@@ -2,11 +2,9 @@
 import Link from 'next/link';
 import { ChevronLeft, Plus } from 'lucide-react';
 import { useHydration } from '@/hooks/useHydration';
-import { ProviderCard } from '@/components/settings/ProviderCard';
 import { CustomProviderCard } from '@/components/settings/CustomProviderCard';
 import { DangerZone } from '@/components/settings/DangerZone';
 import { Button } from '@/components/ui/Button';
-import { PRESETS } from '@/lib/providers/presets';
 import { useSettingsStore } from '@/store/useSettingsStore';
 
 export default function SettingsPage() {
@@ -29,15 +27,8 @@ export default function SettingsPage() {
         所有 API Key 与会话仅保存在你的浏览器（IndexedDB），不会上传任何服务器。
       </p>
 
-      <h2 className="mb-3 text-lg font-semibold">内置 Providers</h2>
-      <div className="mb-8 space-y-4">
-        {PRESETS.map((p) => (
-          <ProviderCard key={p.id} preset={p} />
-        ))}
-      </div>
-
       <div className="mb-3 flex items-center justify-between">
-        <h2 className="text-lg font-semibold">自定义 Providers</h2>
+        <h2 className="text-lg font-semibold">Providers</h2>
         <Button
           variant="ghost"
           onClick={() =>

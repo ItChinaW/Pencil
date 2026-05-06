@@ -22,7 +22,7 @@ describe('Composer', () => {
     >);
     const user = userEvent.setup();
     render(<Composer />);
-    const ta = screen.getByPlaceholderText('输入消息…') as HTMLTextAreaElement;
+    const ta = screen.getByPlaceholderText('发送消息给 Pencil') as HTMLTextAreaElement;
     await user.type(ta, 'hello');
     await user.keyboard('{Enter}');
     expect(send).toHaveBeenCalledWith('hello');
@@ -37,7 +37,7 @@ describe('Composer', () => {
     >);
     const user = userEvent.setup();
     render(<Composer />);
-    const ta = screen.getByPlaceholderText('输入消息…');
+    const ta = screen.getByPlaceholderText('发送消息给 Pencil');
     await user.click(ta);
     fireEvent.compositionStart(ta);
     await user.type(ta, '你');

@@ -1,8 +1,7 @@
 'use client';
-import { Send, Square } from 'lucide-react';
+import { ArrowUp, Mic, Plus, Square } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { useChatStore } from '@/store/useChatStore';
-import { Button } from '@/components/ui/Button';
 
 export function Composer() {
   const [text, setText] = useState('');
@@ -34,20 +33,51 @@ export function Composer() {
           onKeyDown={onKeyDown}
           onCompositionStart={() => (composing.current = true)}
           onCompositionEnd={() => (composing.current = false)}
-          placeholder="输入消息…"
-          rows={2}
-          className="max-h-[200px] w-full resize-none bg-transparent p-1 text-sm outline-none"
+          placeholder="发送消息给 Pencil"
+          rows={1}
+          className="max-h-[200px] min-h-[28px] w-full resize-none bg-transparent p-1 text-sm outline-none"
         />
-        <div className="flex items-center justify-end">
-          {streaming ? (
-            <Button onClick={stop} variant="destructive" aria-label="停止">
-              <Square size={16} />
-            </Button>
-          ) : (
-            <Button onClick={() => void onSend()} disabled={!text.trim()} aria-label="发送">
-              <Send size={16} />
-            </Button>
-          )}
+        <div className="flex items-center justify-between">
+          <button
+            type="button"
+            disabled
+            aria-label="附件（即将推出）"
+            title="即将推出"
+            className="flex size-8 items-center justify-center rounded-full text-muted-foreground hover:bg-muted disabled:opacity-50"
+          >
+            <Plus size={18} />
+          </button>
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              disabled
+              aria-label="语音（即将推出）"
+              title="即将推出"
+              className="flex size-8 items-center justify-center rounded-full text-muted-foreground hover:bg-muted disabled:opacity-50"
+            >
+              <Mic size={18} />
+            </button>
+            {streaming ? (
+              <button
+                type="button"
+                onClick={stop}
+                aria-label="停止"
+                className="flex size-8 items-center justify-center rounded-full bg-destructive text-white hover:opacity-90"
+              >
+                <Square size={14} />
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => void onSend()}
+                disabled={!text.trim()}
+                aria-label="发送"
+                className="flex size-8 items-center justify-center rounded-full bg-primary text-primary-foreground transition disabled:bg-muted disabled:text-muted-foreground"
+              >
+                <ArrowUp size={18} />
+              </button>
+            )}
+          </div>
         </div>
       </div>
     </div>

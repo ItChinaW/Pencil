@@ -1,11 +1,14 @@
 'use client';
 import { useEffect, useRef } from 'react';
+import type { Message } from '@/types';
 import { useChatStore } from '@/store/useChatStore';
 import { MessageBubble } from './MessageBubble';
 
+const EMPTY: Message[] = [];
+
 export function MessageList() {
   const activeId = useChatStore((s) => s.activeConversationId);
-  const messages = useChatStore((s) => (activeId ? (s.messagesByConv[activeId] ?? []) : []));
+  const messages = useChatStore((s) => (activeId ? (s.messagesByConv[activeId] ?? EMPTY) : EMPTY));
   const containerRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {

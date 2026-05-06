@@ -1,0 +1,31 @@
+name: CI
+
+on:
+  push: { branches: [master] }
+  pull_request:
+
+jobs:
+  check:
+    name: ${{ matrix.task }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        task: [typecheck, lint, test, build]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with: { version: 9.12.0 }
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'pnpm'
+      - run: pnpm install --frozen-lockfile
+      - if: matrix.task == 'typecheck'
+        run: pnpm typecheck
+      - if: matrix.task == 'lint'
+        run: pnpm lint
+      - if: matrix.task == 'test'
+        run: pnpm test:coverage
+      - if: matrix.task == 'build'
+        run: pnpm build

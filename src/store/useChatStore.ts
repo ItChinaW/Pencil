@@ -11,6 +11,14 @@ import { appendMessage, listMessages, updateMessage } from '@/lib/db/messages';
 import { getEffectivePreset, useSettingsStore } from './useSettingsStore';
 import { getAdapter } from '@/lib/providers/registry';
 import type { ChatMessage } from '@/lib/providers/types';
+import type { ErrorCode } from '@/types';
+
+function codeLabel(c: ErrorCode): string {
+  if (c === 'auth') return '认证失败';
+  if (c === 'rate_limit') return '速率限制';
+  if (c === 'network') return '网络错误';
+  return '请求失败';
+}
 
 interface ChatState {
   conversations: Conversation[];
@@ -171,6 +179,9 @@ export const useChatStore = create<ChatState>((set, get) => ({
         } else if (chunk.type === 'error') {
           finalStatus = 'error';
           errorMessage = chunk.message;
+          void import('@/components/ui/Toast').then(({ showError }) =>
+            showError(`${codeLabel(chunk.code)}：${chunk.message}`),
+          );
           flush();
           break;
         }

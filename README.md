@@ -6,11 +6,22 @@
 
 ## 状态
 
-正在迭代 **M2 — Providers & Rendering**。详细设计与实施计划：
+已完成 **M3 — UX Polish**。详细设计与实施计划：
 
 - 设计：[`docs/superpowers/specs/2026-05-06-pencil-design.md`](docs/superpowers/specs/2026-05-06-pencil-design.md)
 - M1 计划：[`docs/superpowers/plans/2026-05-06-pencil-m1-walking-skeleton.md`](docs/superpowers/plans/2026-05-06-pencil-m1-walking-skeleton.md)
 - M2 计划：[`docs/superpowers/plans/2026-05-06-pencil-m2-providers-and-rendering.md`](docs/superpowers/plans/2026-05-06-pencil-m2-providers-and-rendering.md)
+- M3 计划：[`docs/superpowers/plans/2026-05-06-pencil-m3-ux-polish.md`](docs/superpowers/plans/2026-05-06-pencil-m3-ux-polish.md)
+
+## 功能
+
+- 多 Provider 适配（OpenAI / Anthropic / Gemini / 自定义 OpenAI 兼容端点）
+- 流式回复 / 中断 / 重试
+- Markdown 渲染（shiki 代码高亮、KaTeX 公式）
+- 中文 / English 一键切换
+- 移动端抽屉式布局
+- 会话自动标题（点 ✨ 按需生成）
+- 错误统一 Toast 提示
 
 ## 支持的 Provider
 

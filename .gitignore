@@ -77,6 +77,13 @@ web_modules/
 # Next.js build output
 .next
 out
+next-env.d.ts
+
+# Husky internal
+.husky/_
+
+# OS
+.DS_Store
 
 # Nuxt.js build / generate output
 .nuxt

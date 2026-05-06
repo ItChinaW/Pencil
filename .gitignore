@@ -85,6 +85,10 @@ next-env.d.ts
 # OS
 .DS_Store
 
+# IDE
+.idea/
+.vscode/
+
 # Nuxt.js build / generate output
 .nuxt
 dist

@@ -5,6 +5,7 @@ import { Input } from '@/components/ui/Input';
 import { Button } from '@/components/ui/Button';
 import { useSettingsStore } from '@/store/useSettingsStore';
 import { fetchOpenAIModels } from '@/lib/providers/fetch-models';
+import { testConnection } from '@/lib/providers/test-connection';
 import type { ProviderPreset } from '@/lib/providers/types';
 
 export function ProviderCard({ preset }: { preset: ProviderPreset }) {
@@ -15,6 +16,8 @@ export function ProviderCard({ preset }: { preset: ProviderPreset }) {
   const [show, setShow] = useState(false);
   const [fetching, setFetching] = useState(false);
   const [fetchMsg, setFetchMsg] = useState<string | null>(null);
+  const [testing, setTesting] = useState(false);
+  const [testMsg, setTestMsg] = useState<string | null>(null);
 
   const isOpenAICompat = preset.adapter === 'openai-compatible';
   const customModels = cred?.customModels ?? [];
@@ -35,6 +38,23 @@ export function ProviderCard({ preset }: { preset: ProviderPreset }) {
     } finally {
       setFetching(false);
     }
+  };
+
+  const onTest = async () => {
+    if (!cred?.apiKey) {
+      setTestMsg('请先填入 API Key');
+      return;
+    }
+    const modelId = preset.models[0]?.id ?? customModels[0]?.id;
+    if (!modelId) {
+      setTestMsg('请先添加至少一个模型');
+      return;
+    }
+    setTesting(true);
+    setTestMsg(null);
+    const res = await testConnection(preset, cred.apiKey, cred.baseURL || preset.baseURL, modelId);
+    setTesting(false);
+    setTestMsg(res.ok ? '✓ 连接正常' : `✗ ${res.message}`);
   };
 
   const onRemoveModel = async (modelId: string) => {
@@ -88,16 +108,21 @@ export function ProviderCard({ preset }: { preset: ProviderPreset }) {
 
       <div className="mb-2 flex items-center justify-between">
         <span className="text-xs text-muted-foreground">模型</span>
-        {isOpenAICompat && (
-          <Button
-            variant="ghost"
-            onClick={() => void onFetchModels()}
-            disabled={fetching}
-            aria-label="拉取模型列表"
-          >
-            <RefreshCw size={14} className={fetching ? 'animate-spin' : ''} /> 拉取模型列表
+        <div className="flex items-center gap-1">
+          <Button variant="ghost" onClick={() => void onTest()} disabled={testing}>
+            {testing ? '测试中…' : '测试连接'}
           </Button>
-        )}
+          {isOpenAICompat && (
+            <Button
+              variant="ghost"
+              onClick={() => void onFetchModels()}
+              disabled={fetching}
+              aria-label="拉取模型列表"
+            >
+              <RefreshCw size={14} className={fetching ? 'animate-spin' : ''} /> 拉取模型列表
+            </Button>
+          )}
+        </div>
       </div>
 
       {preset.models.length > 0 && (
@@ -127,6 +152,7 @@ export function ProviderCard({ preset }: { preset: ProviderPreset }) {
       )}
 
       {fetchMsg && <p className="mt-2 text-xs text-muted-foreground">{fetchMsg}</p>}
+      {testMsg && <p className="mt-1 text-xs text-muted-foreground">{testMsg}</p>}
     </section>
   );
 }

@@ -1,4 +1,5 @@
 import { getSetting, setSetting } from '@/lib/db/settings';
+import { discoverMetadata, refreshAccessToken } from './oauth-client';
 
 /** MCP server 工具描述（OpenAI function schema 兼容） */
 export interface McpToolDescriptor {
@@ -58,4 +59,34 @@ export async function deleteToken(serverId: string): Promise<Record<string, McpS
   delete all[serverId];
   await setSetting(KEY, all);
   return all;
+}
+
+const REFRESH_LEEWAY_MS = 60_000;
+
+/**
+ * 返回该 server 的有效 access token。临近过期会自动用 refresh_token 续期。
+ * 续期失败抛错（调用方应当把对应 server 标记为 disconnected）。
+ */
+export async function ensureFreshToken(serverId: string): Promise<string> {
+  const t = await getToken(serverId);
+  if (!t) throw new Error(`MCP server ${serverId} 未连接`);
+  if (t.expiresAt === 0 || t.expiresAt - Date.now() > REFRESH_LEEWAY_MS) {
+    return t.accessToken;
+  }
+  if (!t.refreshToken) {
+    throw new Error(`MCP server ${serverId} 的 access token 已过期且无 refresh token，请重新连接`);
+  }
+  const meta = await discoverMetadata(t.endpoint);
+  const next = await refreshAccessToken({
+    tokenEndpoint: meta.token_endpoint,
+    refreshToken: t.refreshToken,
+    clientId: t.clientId,
+    clientSecret: t.clientSecret,
+  });
+  await patchToken(serverId, {
+    accessToken: next.accessToken,
+    refreshToken: next.refreshToken ?? t.refreshToken,
+    expiresAt: next.expiresAt,
+  });
+  return next.accessToken;
 }

@@ -230,7 +230,6 @@ export const useChatStore = create<ChatState>((set, get) => ({
 
     let finalStatus: 'complete' | 'error' = 'complete';
     let errorMessage: string | undefined;
-    const executedToolNames: string[] = [];
 
     try {
       // Tool calling 循环：AI 可能多轮调用工具
@@ -282,7 +281,6 @@ export const useChatStore = create<ChatState>((set, get) => ({
           hitRoundLimit = true;
           break;
         }
-        executedToolNames.push(...pendingToolCalls.map((tc) => tc.function.name));
 
         // 有工具调用：显示"正在调用工具…"提示
         const toolNames = pendingToolCalls.map((tc) => tc.function.name).join(', ');

@@ -14,7 +14,11 @@ import type { ChatMessage, ToolCall } from '@/lib/providers/types';
 import { translate } from '@/i18n';
 import { useConnectorStore } from './useConnectorStore';
 import { GITHUB_TOOLS } from '@/lib/tools/github-tools';
+import { DEPLOYMENT_ASSISTANT_TOOLS } from '@/lib/tools/deployment-tools';
+import { DEPLOY_TOOLS } from '@/lib/tools/deploy-tools';
+import type { DeployEvent } from '@/lib/deploy';
 import { executeTool } from '@/lib/tools/executor';
+import { getServerById } from '@/lib/mcp/server-registry';
 
 interface ChatState {
   conversations: Conversation[];
@@ -37,6 +41,33 @@ interface ChatState {
 function fallbackTitle(text: string): string {
   const t = text.trim().replace(/\s+/g, ' ');
   return t.length <= 20 ? t : t.slice(0, 20) + '…';
+}
+
+function isDeepSeekThinkingModel(providerId: string, modelId: string): boolean {
+  return /deepseek/i.test(providerId) || /deepseek/i.test(modelId);
+}
+
+const ASSISTANT_SYSTEM_PROMPT = `你是 Pencil 里的 AI 助手。始终使用简体中文回答。用户让你部署/上线网站、查看 Cloudflare Pages、或要求配合 GitHub + Cloudflare 时，要主动理解为可执行的部署任务。
+
+- 用户要求把已有 GitHub 仓库部署、上线、发布到 Cloudflare 时，调用 deploy_repo_to_pages({owner, repo, branch?, projectName?})，应用会自动完成账户选择、项目创建、Git 绑定、构建轮询，并返回 pages.dev URL。
+- 工具返回 {error:'github_app_not_installed', installUrl} 时，告诉用户去 installUrl 安装 Cloudflare Pages GitHub App，然后回到此处点击重试。
+- 工具返回 {error:'project_name_conflict', existingSource} 时，提示用户改一个 projectName 重试。
+- 工具返回 {error:'build_failed', failedStage, logsExcerpt} 时，把 failedStage 和 logsExcerpt 转述给用户，建议下一步。
+- GitHub 已连接时可使用 github_* 工具读写仓库。
+- Cloudflare API MCP 已连接时可使用 mcp__cloudflare-api__* 工具操作 Pages 之外的 Cloudflare 资源（Workers / DNS / KV / R2）。
+- 如果当前模型不能产生 tool_calls，必须明确说明”当前模型没有发起工具调用”，并建议切换到支持 OpenAI function calling 的模型。`;
+
+const TOOL_BATCH_TIMEOUT_MS = 45_000;
+
+function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+  let timeout: ReturnType<typeof setTimeout> | undefined;
+  const timeoutPromise = new Promise<never>((_resolve, reject) => {
+    timeout = setTimeout(() => reject(new Error(`${label}超时，请稍后重试或检查连接器授权。`)), ms);
+  });
+
+  return Promise.race([promise, timeoutPromise]).finally(() => {
+    if (timeout) clearTimeout(timeout);
+  });
 }
 
 export const useChatStore = create<ChatState>((set, get) => ({
@@ -144,28 +175,46 @@ export const useChatStore = create<ChatState>((set, get) => ({
 
     // 把已连接的 MCP server 缓存的工具转换成 OpenAI function schema
     const mcpTokens = connectorState.mcpServerTokens ?? {};
-    const mcpToolDefs = Object.entries(mcpTokens).flatMap(([serverId, rec]) =>
-      (rec.cachedTools ?? []).map((t) => ({
-        type: 'function' as const,
-        function: {
-          name: `mcp__${serverId}__${t.name}`,
-          description: t.description ?? '',
-          parameters: t.inputSchema as Record<string, unknown>,
-        },
-      })),
-    );
+    const mcpToolDefs = Object.entries(mcpTokens).flatMap(([serverId, rec]) => {
+      if (!getServerById(serverId)) return [];
+      return (rec.cachedTools ?? [])
+        .filter((t) => !(serverId === 'cloudflare-api' && /^pages[_/]/i.test(t.name)))
+        .map((t) => ({
+          type: 'function' as const,
+          function: {
+            name: `mcp__${serverId}__${t.name}`,
+            description: t.description ?? '',
+            parameters: t.inputSchema as Record<string, unknown>,
+          },
+        }));
+    });
 
     const tools =
       preset.adapter === 'openai-compatible'
-        ? [...(githubToken ? GITHUB_TOOLS : []), ...mcpToolDefs]
+        ? [
+            ...DEPLOYMENT_ASSISTANT_TOOLS,
+            ...DEPLOY_TOOLS,
+            ...(githubToken ? GITHUB_TOOLS : []),
+            ...mcpToolDefs,
+          ]
         : undefined;
     const activeTools = tools?.length ? tools : undefined;
 
+    const needsReasoningReplay = isDeepSeekThinkingModel(
+      settings.selectedModel.providerId,
+      settings.selectedModel.modelId,
+    );
     const history: ChatMessage[] = (get().messagesByConv[convId] ?? [])
       .filter((m) => m.id !== assistantMsg.id && m.status !== 'error')
-      .map((m) => ({ role: m.role, content: m.content }));
+      .filter((m) => !(needsReasoningReplay && m.role === 'assistant' && !m.reasoningContent))
+      .map((m) => ({
+        role: m.role,
+        content: m.content,
+        ...(m.reasoningContent ? { reasoning_content: m.reasoningContent } : {}),
+      }));
 
     let buffer = '';
+    let reasoningBuffer = '';
     let lastFlush = 0;
     const flush = () => {
       lastFlush = Date.now();
@@ -181,13 +230,19 @@ export const useChatStore = create<ChatState>((set, get) => ({
 
     let finalStatus: 'complete' | 'error' = 'complete';
     let errorMessage: string | undefined;
+    const executedToolNames: string[] = [];
 
     try {
       // Tool calling 循环：AI 可能多轮调用工具
-      const messages = [...history];
-      let maxRounds = 5; // 防止无限循环
+      const messages: ChatMessage[] = [
+        { role: 'system', content: ASSISTANT_SYSTEM_PROMPT },
+        ...history,
+      ];
+      const MAX_ROUNDS = 20;
+      let roundsLeft = MAX_ROUNDS;
+      let hitRoundLimit = false;
 
-      while (maxRounds-- > 0) {
+      while (roundsLeft-- > 0) {
         const pendingToolCalls: ToolCall[] = [];
 
         for await (const chunk of adapter.chat({
@@ -201,6 +256,8 @@ export const useChatStore = create<ChatState>((set, get) => ({
           if (chunk.type === 'text') {
             buffer += chunk.delta;
             if (Date.now() - lastFlush >= 50) flush();
+          } else if (chunk.type === 'reasoning') {
+            reasoningBuffer += chunk.delta;
           } else if (chunk.type === 'tool_call') {
             pendingToolCalls.push(chunk.toolCall);
           } else if (chunk.type === 'done') {
@@ -221,6 +278,11 @@ export const useChatStore = create<ChatState>((set, get) => ({
 
         // 没有工具调用，或出错，退出循环
         if (pendingToolCalls.length === 0 || finalStatus === 'error') break;
+        if (roundsLeft <= 0) {
+          hitRoundLimit = true;
+          break;
+        }
+        executedToolNames.push(...pendingToolCalls.map((tc) => tc.function.name));
 
         // 有工具调用：显示"正在调用工具…"提示
         const toolNames = pendingToolCalls.map((tc) => tc.function.name).join(', ');
@@ -231,12 +293,36 @@ export const useChatStore = create<ChatState>((set, get) => ({
         messages.push({
           role: 'assistant',
           content: '',
+          ...(reasoningBuffer ? { reasoning_content: reasoningBuffer } : {}),
           tool_calls: pendingToolCalls,
         });
 
         // 执行所有工具调用
-        const toolResults = await Promise.all(
-          pendingToolCalls.map((tc) => executeTool(tc, { github: githubToken })),
+        const onDeployEvent = (e: DeployEvent) => {
+          set((s) => ({
+            messagesByConv: {
+              ...s.messagesByConv,
+              [convId!]: (s.messagesByConv[convId!] ?? []).map((m) =>
+                m.id === assistantMsg.id
+                  ? { ...m, deployEvents: [...(m.deployEvents ?? []), e] }
+                  : m,
+              ),
+            },
+          }));
+        };
+
+        const toolResults = await withTimeout(
+          Promise.all(
+            pendingToolCalls.map((tc) =>
+              executeTool(
+                tc,
+                { github: githubToken, gmail: gmailToken },
+                { onEvent: onDeployEvent },
+              ),
+            ),
+          ),
+          TOOL_BATCH_TIMEOUT_MS,
+          '工具调用',
         );
 
         // 把工具结果加入消息历史
@@ -251,14 +337,31 @@ export const useChatStore = create<ChatState>((set, get) => ({
         // 清空 buffer 让 AI 继续生成最终回答
         buffer = buffer.replace(/\n\n> 🔧.*\n\n$/, '\n\n');
       }
+
+      if (hitRoundLimit && finalStatus !== 'error') {
+        finalStatus = 'error';
+        errorMessage = `工具调用轮数达到上限（${MAX_ROUNDS} 轮），任务被截断。`;
+        const note = `\n\n> ⚠️ 已达到工具调用轮数上限（${MAX_ROUNDS} 轮），本次任务被截断。请回复"继续"让我接着排查，或拆分成更小的步骤重发。`;
+        buffer = (buffer.trim() ? buffer : '任务尚未完成。') + note;
+      }
+    } catch (e) {
+      finalStatus = 'error';
+      errorMessage = (e as Error).message;
+      buffer = buffer.trim() ? buffer : '请求没有返回可显示内容。';
     } finally {
       set({ streamingMessageId: null, abortController: null });
     }
 
+    const finalEvents = (get().messagesByConv[convId!] ?? []).find(
+      (m) => m.id === assistantMsg.id,
+    )?.deployEvents;
+
     await updateMessage(assistantMsg.id, {
       content: buffer,
+      reasoningContent: reasoningBuffer || undefined,
       status: finalStatus,
       errorMessage,
+      deployEvents: finalEvents,
     });
     await touchConversation(convId);
 
@@ -267,7 +370,14 @@ export const useChatStore = create<ChatState>((set, get) => ({
         ...s.messagesByConv,
         [convId!]: (s.messagesByConv[convId!] ?? []).map((m) =>
           m.id === assistantMsg.id
-            ? { ...m, content: buffer, status: finalStatus, errorMessage }
+            ? {
+                ...m,
+                content: buffer,
+                reasoningContent: reasoningBuffer || undefined,
+                status: finalStatus,
+                errorMessage,
+                deployEvents: finalEvents,
+              }
             : m,
         ),
       },

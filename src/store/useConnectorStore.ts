@@ -226,6 +226,9 @@ export const useConnectorStore = create<ConnectorState>((set, get) => ({
   },
 
   startMcpOAuth: async (connectorId: string) => {
+    // 清理可能正在进行中的 flow（重入保护）
+    get()._mcpAbort?.();
+    get()._cancelDeviceFlow?.();
     const servers = getServersByConnector(connectorId);
     if (servers.length === 0) {
       set({

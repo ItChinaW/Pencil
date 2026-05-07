@@ -47,12 +47,38 @@ describe('openaiCompatibleAdapter', () => {
     const textDeltas = chunks
       .filter((c): c is Extract<ChatChunk, { type: 'text' }> => c.type === 'text')
       .map((c) => c.delta);
-    expect(textDeltas).toEqual(['', 'Hello', ' world']);
+    expect(textDeltas).toEqual(['Hello', ' world']);
     const last = chunks[chunks.length - 1];
     expect(last.type).toBe('done');
     if (last.type === 'done') {
       expect(last.usage).toEqual({ promptTokens: 4, completionTokens: 2 });
     }
+  });
+
+  it('does not expose reasoning_content as visible text', async () => {
+    const body = [
+      'data: {"choices":[{"delta":{"reasoning_content":"正在读取"},"finish_reason":null}]}',
+      '',
+      'data: {"choices":[{"delta":{"reasoning_content":"仓库"},"finish_reason":null}]}',
+      '',
+      'data: [DONE]',
+      '',
+    ].join('\n');
+    server.use(http.post('https://api.example.com/v1/chat/completions', () => sseResponse(body)));
+
+    const chunks = await collect(
+      openaiCompatibleAdapter.chat({
+        apiKey: 'sk-test',
+        baseURL: 'https://api.example.com/v1',
+        model: 'mimo-v2.5-pro',
+        messages: [{ role: 'user', content: 'hi' }],
+      }),
+    );
+
+    const textDeltas = chunks
+      .filter((c): c is Extract<ChatChunk, { type: 'text' }> => c.type === 'text')
+      .map((c) => c.delta);
+    expect(textDeltas).toEqual([]);
   });
 
   it('emits auth error on 401', async () => {

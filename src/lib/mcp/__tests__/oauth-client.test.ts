@@ -41,7 +41,9 @@ describe('mcp/oauth-client discovery', () => {
 
     await discoverMetadata('https://bindings.mcp.cloudflare.com/sse');
 
-    expect(calls[0]).toBe(
+    const proxied = new URL(calls[0], 'http://localhost');
+    expect(proxied.pathname).toBe('/api/mcp/proxy');
+    expect(proxied.searchParams.get('url')).toBe(
       'https://bindings.mcp.cloudflare.com/.well-known/oauth-authorization-server',
     );
     vi.unstubAllGlobals();

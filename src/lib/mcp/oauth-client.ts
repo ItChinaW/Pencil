@@ -1,4 +1,6 @@
 // src/lib/mcp/oauth-client.ts
+import { proxyAwareFetch } from './proxy';
+
 // ─── PKCE & state utilities ───────────────────────────────────────────────────
 
 function base64url(bytes: Uint8Array): string {
@@ -46,11 +48,37 @@ export interface AuthServerMetadata {
   scopes_supported?: string[];
 }
 
-/** RFC 8414：在 serverUrl 的 origin 上查 .well-known */
-export async function discoverMetadata(serverUrl: string): Promise<AuthServerMetadata> {
-  const origin = new URL(serverUrl).origin;
-  const url = `${origin}/.well-known/oauth-authorization-server`;
-  const res = await fetch(url);
+interface ProtectedResourceMetadata {
+  authorization_servers?: string[];
+}
+
+function authServerMetadataUrl(issuer: string): string {
+  const url = new URL(issuer);
+  if (url.pathname === '/' || url.pathname === '') {
+    return `${url.origin}/.well-known/oauth-authorization-server`;
+  }
+  return `${url.origin}/.well-known/oauth-authorization-server${url.pathname}`;
+}
+
+function protectedResourceMetadataCandidates(serverUrl: string): string[] {
+  const url = new URL(serverUrl);
+  if (url.pathname !== '/' && url.pathname !== '') {
+    return [`${url.origin}/.well-known/oauth-protected-resource${url.pathname}`];
+  }
+
+  const candidates = [`${url.origin}/.well-known/oauth-protected-resource`];
+  return [...new Set(candidates)];
+}
+
+function parseResourceMetadataUrl(header: string | null): string | undefined {
+  if (!header) return undefined;
+  const match =
+    header.match(/resource_metadata="([^"]+)"/i) ?? header.match(/resource_metadata=([^,\s]+)/i);
+  return match?.[1];
+}
+
+async function fetchAuthServerMetadata(url: string): Promise<AuthServerMetadata> {
+  const res = await proxyAwareFetch(url);
   if (!res.ok) {
     throw new Error(`OAuth metadata 发现失败：HTTP ${res.status}`);
   }
@@ -59,6 +87,52 @@ export async function discoverMetadata(serverUrl: string): Promise<AuthServerMet
     throw new Error('OAuth metadata 缺少 authorization_endpoint 或 token_endpoint');
   }
   return data as AuthServerMetadata;
+}
+
+async function discoverFromProtectedResource(serverUrl: string): Promise<AuthServerMetadata> {
+  const probe = await proxyAwareFetch(serverUrl, { headers: { Accept: 'application/json' } }).catch(
+    () => undefined,
+  );
+  const fromHeader = parseResourceMetadataUrl(probe?.headers.get('www-authenticate') ?? null);
+  const resourceUrls = [
+    ...(fromHeader ? [fromHeader] : []),
+    ...protectedResourceMetadataCandidates(serverUrl),
+  ];
+
+  for (const resourceUrl of [...new Set(resourceUrls)]) {
+    const res = await proxyAwareFetch(resourceUrl).catch(() => undefined);
+    if (!res?.ok) continue;
+
+    const metadata = (await res.json().catch(() => null)) as ProtectedResourceMetadata | null;
+    for (const issuer of metadata?.authorization_servers ?? []) {
+      try {
+        return await fetchAuthServerMetadata(authServerMetadataUrl(issuer));
+      } catch {
+        /* try next issuer */
+      }
+    }
+  }
+
+  throw new Error('无法从 OAuth protected resource metadata 发现 authorization server');
+}
+
+/** RFC 8414 + RFC 9728：先试旧 origin metadata，失败后走 protected-resource metadata */
+export async function discoverMetadata(serverUrl: string): Promise<AuthServerMetadata> {
+  const origin = new URL(serverUrl).origin;
+  const url = `${origin}/.well-known/oauth-authorization-server`;
+  if (new URL(serverUrl).pathname.endsWith('/mcp')) {
+    return discoverFromProtectedResource(serverUrl);
+  }
+
+  try {
+    return await fetchAuthServerMetadata(url);
+  } catch (e) {
+    try {
+      return await discoverFromProtectedResource(serverUrl);
+    } catch {
+      throw e;
+    }
+  }
 }
 
 // ─── 2) Dynamic Client Registration (RFC 7591) ───────────────────────────────
@@ -73,7 +147,7 @@ export async function registerClient(
   redirectUri: string,
   clientName: string,
 ): Promise<RegisteredClient> {
-  const res = await fetch(registrationEndpoint, {
+  const res = await proxyAwareFetch(registrationEndpoint, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -137,7 +211,7 @@ export async function exchangeCode(args: {
   });
   if (args.clientSecret) body.set('client_secret', args.clientSecret);
 
-  const res = await fetch(args.tokenEndpoint, {
+  const res = await proxyAwareFetch(args.tokenEndpoint, {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     body,
@@ -162,7 +236,7 @@ export async function refreshAccessToken(args: {
   });
   if (args.clientSecret) body.set('client_secret', args.clientSecret);
 
-  const res = await fetch(args.tokenEndpoint, {
+  const res = await proxyAwareFetch(args.tokenEndpoint, {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     body,

@@ -110,7 +110,7 @@ const CONNECTOR_DEFS: Omit<Connector, 'status'>[] = [
     id: 'cloudflare',
     name: 'Cloudflare',
     description:
-      '通过 OAuth 接入 Cloudflare Workers Bindings MCP，让 AI 直接管理 Workers / KV / R2 / D1。',
+      '通过 OAuth 接入 Cloudflare API MCP，让 AI 操作 Cloudflare API，包括 Pages、Workers、KV、R2、D1 等资源。',
     type: '应用',
     author: 'Pencil',
     authMode: 'oauth',
@@ -138,7 +138,12 @@ export const useConnectorStore = create<ConnectorState>((set, get) => ({
 
   hydrate: async () => {
     const saved = await getSetting<Record<string, ConnectorToken>>(TOKENS_SETTING_KEY);
-    const mcp = await loadMcpTokens();
+    let mcp = await loadMcpTokens();
+    for (const serverId of Object.keys(mcp)) {
+      if (!getServerById(serverId)) {
+        mcp = await deleteMcpToken(serverId);
+      }
+    }
 
     // 反向：哪些 connector 因为有 MCP token 而算"已连接"
     const mcpConnectorIds = new Set<string>();

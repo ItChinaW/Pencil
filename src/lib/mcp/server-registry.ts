@@ -6,7 +6,7 @@ export interface McpServerDef {
   /** 关联到哪张 connector 卡（CONNECTOR_DEFS 的 id） */
   connectorId: string;
   displayName: string;
-  /** MCP 服务端点（JSON-RPC POST 目标）。Cloudflare 使用 .../sse */
+  /** MCP 服务端点。优先使用 streamable-http /mcp；旧服务可使用 /sse */
   serverUrl: string;
   /** 可选：authorize 请求中带的 scope */
   scopes?: string;
@@ -14,10 +14,10 @@ export interface McpServerDef {
 
 export const MCP_SERVERS: McpServerDef[] = [
   {
-    id: 'cloudflare-workers-bindings',
+    id: 'cloudflare-api',
     connectorId: 'cloudflare',
-    displayName: 'Cloudflare Workers Bindings',
-    serverUrl: 'https://bindings.mcp.cloudflare.com/sse',
+    displayName: 'Cloudflare API',
+    serverUrl: 'https://mcp.cloudflare.com/mcp',
   },
 ];
 

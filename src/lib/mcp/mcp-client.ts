@@ -1,4 +1,5 @@
 import type { McpToolDescriptor } from './token-store';
+import { proxyAwareFetch } from './proxy';
 
 interface JsonRpcRequest {
   jsonrpc: '2.0';
@@ -53,6 +54,7 @@ interface SseSession {
 export class McpClient {
   private nextId = 1;
   private sessionPromise: Promise<SseSession> | null = null;
+  private streamableSessionId: string | null = null;
   private readonly pending = new Map<number, (resp: JsonRpcResponse) => void>();
 
   constructor(
@@ -109,7 +111,7 @@ export class McpClient {
   private async openSession(): Promise<SseSession> {
     const token = await this.getAccessToken();
     const abort = new AbortController();
-    const res = await fetch(this.endpoint, {
+    const res = await proxyAwareFetch(this.endpoint, {
       method: 'GET',
       headers: {
         Accept: 'text/event-stream',
@@ -223,13 +225,17 @@ export class McpClient {
   private async call<T>(method: string, params: unknown): Promise<T> {
     const id = this.nextId++;
     const req: JsonRpcRequest = { jsonrpc: '2.0', id, method, params };
+    if (new URL(this.endpoint).pathname.endsWith('/mcp')) {
+      return this.callStreamable<T>(req);
+    }
+
     const responsePromise = new Promise<JsonRpcResponse<T>>((resolve) => {
       this.pending.set(id, resolve as (r: JsonRpcResponse) => void);
     });
 
     const session = await this.ensureSession();
     const token = await this.getAccessToken();
-    const res = await fetch(session.messageUrl, {
+    const res = await proxyAwareFetch(session.messageUrl, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -258,11 +264,85 @@ export class McpClient {
     return payload.result;
   }
 
+  private async callStreamable<T>(req: JsonRpcRequest): Promise<T> {
+    const token = await this.getAccessToken();
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+      Accept: 'application/json, text/event-stream',
+      Authorization: `Bearer ${token}`,
+    };
+    if (this.streamableSessionId) headers['Mcp-Session-Id'] = this.streamableSessionId;
+
+    const res = await proxyAwareFetch(this.endpoint, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(req),
+    });
+    const sessionId = res.headers.get('mcp-session-id');
+    if (sessionId) this.streamableSessionId = sessionId;
+
+    if (!res.ok) {
+      throw new Error(`MCP HTTP ${res.status}：${await res.text().catch(() => '')}`);
+    }
+
+    const contentType = res.headers.get('content-type') ?? '';
+    let payload: JsonRpcResponse<T>;
+    if (contentType.includes('text/event-stream')) {
+      if (!res.body) throw new Error('MCP streamable 响应缺少 body');
+      payload = await this.readSingleSseResponse<T>(res.body, req.id);
+    } else {
+      payload = (await res.json()) as JsonRpcResponse<T>;
+    }
+
+    if (payload.error) throw new Error(`MCP error ${payload.error.code}：${payload.error.message}`);
+    if (payload.result === undefined) throw new Error('MCP 响应缺少 result');
+    return payload.result;
+  }
+
+  private async readSingleSseResponse<T>(
+    body: ReadableStream<Uint8Array>,
+    id: number,
+  ): Promise<JsonRpcResponse<T>> {
+    const reader = body.getReader();
+    return new Promise<JsonRpcResponse<T>>((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('MCP streamable 响应超时')), CALL_TIMEOUT_MS);
+      void this.pumpStream(reader, (_event, data) => {
+        try {
+          const parsed = JSON.parse(data) as JsonRpcResponse<T>;
+          if (parsed.id === id) {
+            clearTimeout(timer);
+            resolve(parsed);
+            void reader.cancel().catch(() => undefined);
+          }
+        } catch {
+          /* ignore */
+        }
+      }).catch((e: unknown) => {
+        clearTimeout(timer);
+        reject(e);
+      });
+    });
+  }
+
   private async notify(method: string, params: unknown): Promise<void> {
     try {
+      if (new URL(this.endpoint).pathname.endsWith('/mcp')) {
+        const token = await this.getAccessToken();
+        const headers: Record<string, string> = {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        };
+        if (this.streamableSessionId) headers['Mcp-Session-Id'] = this.streamableSessionId;
+        await proxyAwareFetch(this.endpoint, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ jsonrpc: '2.0', method, params }),
+        });
+        return;
+      }
       const session = await this.ensureSession();
       const token = await this.getAccessToken();
-      await fetch(session.messageUrl, {
+      await proxyAwareFetch(session.messageUrl, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',

@@ -344,7 +344,7 @@ export function ConnectorDetailModal() {
         {isConnected &&
           isMcp &&
           (() => {
-            const serverId = `cloudflare-workers-bindings`;
+            const serverId = `cloudflare-api`;
             const t = mcpServerTokens[serverId];
             if (!t) return null;
             return (
@@ -380,19 +380,42 @@ export function ConnectorDetailModal() {
         )}
 
         {/* 主操作按钮 */}
-        <button
-          type="button"
-          onClick={handlePrimaryAction}
-          disabled={phase === 'requesting'}
-          className={`mt-5 flex w-full items-center justify-center gap-2 rounded-xl py-3 text-sm font-semibold transition disabled:opacity-60 ${
-            isConnected
-              ? 'bg-muted text-foreground hover:bg-muted/80'
-              : 'bg-foreground text-background hover:opacity-90'
-          }`}
-        >
-          {phase === 'requesting' && <Loader2 size={14} className="animate-spin" />}
-          {primaryLabel()}
-        </button>
+        {isTokenMode && !isConnected ? (
+          <div className="mt-5 space-y-3">
+            <input
+              type="password"
+              value={apiTokenInput}
+              onChange={(e) => setApiTokenInput(e.target.value)}
+              placeholder="粘贴 Cloudflare API Token"
+              className="focus:ring-ring w-full rounded-xl border border-border bg-background px-3 py-2 text-sm outline-none focus:ring-2"
+            />
+            <button
+              type="button"
+              onClick={handleTokenConnect}
+              disabled={!apiTokenInput.trim()}
+              className="flex w-full items-center justify-center gap-2 rounded-xl bg-foreground py-3 text-sm font-semibold text-background transition hover:opacity-90 disabled:opacity-60"
+            >
+              连接
+            </button>
+            <p className="text-xs leading-relaxed text-muted-foreground">
+              Cloudflare Pages API 需要一个具备 Pages Write 权限的 API Token。
+            </p>
+          </div>
+        ) : (
+          <button
+            type="button"
+            onClick={handlePrimaryAction}
+            disabled={phase === 'requesting'}
+            className={`mt-5 flex w-full items-center justify-center gap-2 rounded-xl py-3 text-sm font-semibold transition disabled:opacity-60 ${
+              isConnected
+                ? 'bg-muted text-foreground hover:bg-muted/80'
+                : 'bg-foreground text-background hover:opacity-90'
+            }`}
+          >
+            {phase === 'requesting' && <Loader2 size={14} className="animate-spin" />}
+            {primaryLabel()}
+          </button>
+        )}
 
         {/* 元信息表格 */}
         <div className="mt-5 divide-y divide-border rounded-xl border border-border text-sm">

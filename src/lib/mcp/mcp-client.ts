@@ -35,20 +35,40 @@ interface McpListToolsResult {
 
 const PROTOCOL_VERSION = '2024-11-05';
 const CLIENT_INFO = { name: 'pencil', version: '0.1.0' };
+const CALL_TIMEOUT_MS = 30_000;
 
+interface SseSession {
+  messageUrl: string;
+  abort: AbortController;
+}
+
+/**
+ * MCP client over the legacy HTTP+SSE transport (MCP 2024-11-05):
+ *   1. GET <endpoint> with Accept: text/event-stream → opens a long-lived stream
+ *   2. Server's first event is `event: endpoint, data: <relative URL>` — that is the per-session POST URL
+ *   3. JSON-RPC requests are POSTed to that URL; responses arrive as `event: message` on the open stream
+ *
+ * One client instance = one session. Reused for every call until the caller drops it.
+ */
 export class McpClient {
   private nextId = 1;
+  private sessionPromise: Promise<SseSession> | null = null;
+  private readonly pending = new Map<number, (resp: JsonRpcResponse) => void>();
+
   constructor(
     private readonly endpoint: string,
     private readonly getAccessToken: () => Promise<string>,
   ) {}
 
   async initialize(): Promise<McpInitializeResult> {
-    return this.call<McpInitializeResult>('initialize', {
+    const result = await this.call<McpInitializeResult>('initialize', {
       protocolVersion: PROTOCOL_VERSION,
       capabilities: {},
       clientInfo: CLIENT_INFO,
     });
+    // 一些 MCP server 要求 initialize 之后再发一个 notifications/initialized
+    void this.notify('notifications/initialized', {});
+    return result;
   }
 
   async listTools(): Promise<McpToolDescriptor[]> {
@@ -64,12 +84,152 @@ export class McpClient {
     return this.call<McpCallToolResult>('tools/call', { name, arguments: args });
   }
 
-  // ─── 内部 ────────────────────────────────────────────────────────────────
-  private async call<T>(method: string, params: unknown): Promise<T> {
-    const token = await this.getAccessToken();
-    const req: JsonRpcRequest = { jsonrpc: '2.0', id: this.nextId++, method, params };
+  /** 关闭 SSE 流，释放资源 */
+  close(): void {
+    void this.sessionPromise?.then((s) => s.abort.abort()).catch(() => undefined);
+    this.sessionPromise = null;
+    for (const [, resolve] of this.pending) {
+      resolve({ jsonrpc: '2.0', id: -1, error: { code: -1, message: 'client closed' } });
+    }
+    this.pending.clear();
+  }
 
+  // ─── 内部 ────────────────────────────────────────────────────────────────
+
+  private ensureSession(): Promise<SseSession> {
+    if (!this.sessionPromise) {
+      this.sessionPromise = this.openSession().catch((e: unknown) => {
+        this.sessionPromise = null;
+        throw e;
+      });
+    }
+    return this.sessionPromise;
+  }
+
+  private async openSession(): Promise<SseSession> {
+    const token = await this.getAccessToken();
+    const abort = new AbortController();
     const res = await fetch(this.endpoint, {
+      method: 'GET',
+      headers: {
+        Accept: 'text/event-stream',
+        Authorization: `Bearer ${token}`,
+      },
+      signal: abort.signal,
+    });
+    if (!res.ok || !res.body) {
+      throw new Error(`MCP SSE 连接失败：HTTP ${res.status}`);
+    }
+
+    const reader = res.body.getReader();
+    let messageUrl: string | null = null;
+    let resolveEndpoint!: (url: string) => void;
+    let rejectEndpoint!: (err: unknown) => void;
+    const endpointPromise = new Promise<string>((res2, rej2) => {
+      resolveEndpoint = res2;
+      rejectEndpoint = rej2;
+    });
+
+    void this.pumpStream(reader, (event, data) => {
+      if (event === 'endpoint' && messageUrl === null) {
+        try {
+          messageUrl = new URL(data, this.endpoint).toString();
+          resolveEndpoint(messageUrl);
+        } catch (e) {
+          rejectEndpoint(e);
+        }
+        return;
+      }
+      if (event === 'message') {
+        try {
+          const parsed = JSON.parse(data) as JsonRpcResponse;
+          if (typeof parsed.id === 'number') {
+            const cb = this.pending.get(parsed.id);
+            if (cb) {
+              this.pending.delete(parsed.id);
+              cb(parsed);
+            }
+          }
+        } catch {
+          /* ignore unparseable */
+        }
+      }
+    }).catch((e: unknown) => {
+      // 流断开时把所有 pending 失败掉
+      for (const [, resolve] of this.pending) {
+        resolve({
+          jsonrpc: '2.0',
+          id: -1,
+          error: { code: -1, message: `SSE 流断开：${(e as Error).message}` },
+        });
+      }
+      this.pending.clear();
+      this.sessionPromise = null;
+    });
+
+    const url = await Promise.race([
+      endpointPromise,
+      new Promise<string>((_r, rej) =>
+        setTimeout(() => rej(new Error('等待 endpoint 事件超时')), 10_000),
+      ),
+    ]);
+    return { messageUrl: url, abort };
+  }
+
+  /** 持续读取 SSE 流并按事件回调（事件名默认 'message'） */
+  private async pumpStream(
+    reader: ReadableStreamDefaultReader<Uint8Array>,
+    onEvent: (event: string, data: string) => void,
+  ): Promise<void> {
+    const decoder = new TextDecoder();
+    let buf = '';
+    let event = 'message';
+    let dataLines: string[] = [];
+
+    const flush = () => {
+      if (dataLines.length > 0) {
+        onEvent(event, dataLines.join('\n'));
+      }
+      event = 'message';
+      dataLines = [];
+    };
+
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) {
+        flush();
+        return;
+      }
+      buf += decoder.decode(value, { stream: true });
+      let nl: number;
+      while ((nl = buf.indexOf('\n')) >= 0) {
+        const rawLine = buf.slice(0, nl).replace(/\r$/, '');
+        buf = buf.slice(nl + 1);
+        if (rawLine === '') {
+          flush();
+          continue;
+        }
+        if (rawLine.startsWith(':')) continue; // SSE comment
+        const colon = rawLine.indexOf(':');
+        const field = colon === -1 ? rawLine : rawLine.slice(0, colon);
+        const valueStr = colon === -1 ? '' : rawLine.slice(colon + 1).replace(/^ /, '');
+        if (field === 'event') event = valueStr;
+        else if (field === 'data') dataLines.push(valueStr);
+        // 忽略 id / retry
+      }
+    }
+  }
+
+  private async call<T>(method: string, params: unknown): Promise<T> {
+    const id = this.nextId++;
+    const req: JsonRpcRequest = { jsonrpc: '2.0', id, method, params };
+    const responsePromise = new Promise<JsonRpcResponse<T>>((resolve) => {
+      this.pending.set(id, resolve as (r: JsonRpcResponse) => void);
+    });
+
+    const session = await this.ensureSession();
+    const token = await this.getAccessToken();
+    const res = await fetch(session.messageUrl, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -78,45 +238,40 @@ export class McpClient {
       },
       body: JSON.stringify(req),
     });
-    if (!res.ok) {
+    if (!res.ok && res.status !== 202) {
+      this.pending.delete(id);
       throw new Error(`MCP HTTP ${res.status}：${await res.text().catch(() => '')}`);
     }
 
-    const ct = res.headers.get('content-type') ?? '';
-    let payload: JsonRpcResponse<T>;
-    if (ct.includes('text/event-stream')) {
-      payload = parseSseLastJson<T>(await res.text(), req.id);
-    } else {
-      payload = (await res.json()) as JsonRpcResponse<T>;
-    }
+    const payload = await Promise.race([
+      responsePromise,
+      new Promise<JsonRpcResponse<T>>((_r, rej) =>
+        setTimeout(() => {
+          this.pending.delete(id);
+          rej(new Error(`MCP 调用超时：${method}`));
+        }, CALL_TIMEOUT_MS),
+      ),
+    ]);
+
     if (payload.error) throw new Error(`MCP error ${payload.error.code}：${payload.error.message}`);
     if (payload.result === undefined) throw new Error('MCP 响应缺少 result');
     return payload.result;
   }
-}
 
-/** 取 SSE 流中最后一条 data: 行（要求是匹配 id 的 JSON-RPC 响应） */
-export function parseSseLastJson<T>(text: string, expectId: number): JsonRpcResponse<T> {
-  const lines = text.split('\n');
-  const datas: string[] = [];
-  let cur = '';
-  for (const line of lines) {
-    if (line.startsWith('data:')) {
-      cur += line.slice(5).trimStart();
-    } else if (line === '' && cur) {
-      datas.push(cur);
-      cur = '';
-    }
-  }
-  if (cur) datas.push(cur);
-
-  for (let i = datas.length - 1; i >= 0; i--) {
+  private async notify(method: string, params: unknown): Promise<void> {
     try {
-      const parsed = JSON.parse(datas[i]) as JsonRpcResponse<T>;
-      if (parsed.id === expectId) return parsed;
+      const session = await this.ensureSession();
+      const token = await this.getAccessToken();
+      await fetch(session.messageUrl, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ jsonrpc: '2.0', method, params }),
+      });
     } catch {
-      /* skip */
+      /* notifications 失败不影响主流程 */
     }
   }
-  throw new Error('未在 SSE 流中找到匹配的 JSON-RPC 响应');
 }

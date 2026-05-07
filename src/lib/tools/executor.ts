@@ -63,8 +63,13 @@ export async function executeTool(call: ToolCall, tokens: ConnectorTokens): Prom
       const record = await getMcpToken(serverId);
       if (!record) throw new Error(`MCP server ${serverId} 未连接`);
       const client = new McpClient(record.endpoint, () => ensureFreshToken(serverId));
-      const callResult = await client.callTool(toolName, args);
-      result = callResult.content;
+      try {
+        await client.initialize();
+        const callResult = await client.callTool(toolName, args);
+        result = callResult.content;
+      } finally {
+        client.close();
+      }
       // ── GitHub 工具 ──────────────────────────────────────────────────────────
     } else if (name.startsWith('github_')) {
       const token = tokens.github;

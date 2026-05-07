@@ -353,8 +353,13 @@ export const useConnectorStore = create<ConnectorState>((set, get) => ({
 
           set({ mcpFlowPhase: 'fetching-tools' });
           const client = new McpClient(ctx.endpoint, async () => tokens.accessToken);
-          await client.initialize();
-          const tools = await client.listTools();
+          let tools;
+          try {
+            await client.initialize();
+            tools = await client.listTools();
+          } finally {
+            client.close();
+          }
           saved = { ...saved, cachedTools: tools, toolsRefreshedAt: Date.now() };
           await saveMcpToken(saved);
 
@@ -386,7 +391,13 @@ export const useConnectorStore = create<ConnectorState>((set, get) => ({
     if (!t) return;
     const { ensureFreshToken } = await import('@/lib/mcp/token-store');
     const client = new McpClient(t.endpoint, () => ensureFreshToken(serverId));
-    const tools = await client.listTools();
+    let tools;
+    try {
+      await client.initialize();
+      tools = await client.listTools();
+    } finally {
+      client.close();
+    }
     const updated = await patchMcpToken(serverId, {
       cachedTools: tools,
       toolsRefreshedAt: Date.now(),

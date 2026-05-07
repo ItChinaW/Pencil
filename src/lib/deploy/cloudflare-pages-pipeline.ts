@@ -94,7 +94,8 @@ export async function runDeployment(
   deps: DeployDeps,
   onEvent: (e: DeployEvent) => void,
 ): Promise<DeployResult> {
-  const emit = (e: Omit<DeployEvent, 'at'>) => onEvent({ ...(e as DeployEvent), at: deps.now() });
+  type WithoutAt<T> = T extends unknown ? Omit<T, 'at'> : never;
+  const emit = (e: WithoutAt<DeployEvent>) => onEvent({ ...e, at: deps.now() } as DeployEvent);
 
   const cfToken = await deps.getCloudflareToken();
   if (!cfToken) throw new MissingTokenError('cloudflare');

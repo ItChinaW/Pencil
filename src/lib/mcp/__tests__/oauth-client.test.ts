@@ -96,3 +96,117 @@ describe('mcp/oauth-client DCR', () => {
     vi.unstubAllGlobals();
   });
 });
+
+import { exchangeCode, refreshAccessToken } from '../oauth-client';
+
+describe('mcp/oauth-client token endpoints', () => {
+  it('exchangeCode posts authorization_code grant with PKCE verifier', async () => {
+    let body: string | undefined;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_u: string, init: RequestInit) => {
+        body = init.body as string;
+        return new Response(
+          JSON.stringify({
+            access_token: 'AT',
+            refresh_token: 'RT',
+            expires_in: 3600,
+          }),
+          { status: 200 },
+        );
+      }),
+    );
+
+    const result = await exchangeCode({
+      tokenEndpoint: 'https://x/token',
+      code: 'CODE',
+      codeVerifier: 'VER',
+      clientId: 'CID',
+      redirectUri: 'https://a/cb',
+    });
+
+    expect(result.accessToken).toBe('AT');
+    expect(result.refreshToken).toBe('RT');
+    expect(result.expiresAt).toBeGreaterThan(Date.now() + 3500_000);
+    const params = new URLSearchParams(body);
+    expect(params.get('grant_type')).toBe('authorization_code');
+    expect(params.get('code_verifier')).toBe('VER');
+    expect(params.get('client_id')).toBe('CID');
+    vi.unstubAllGlobals();
+  });
+
+  it('exchangeCode includes client_secret when provided', async () => {
+    let body: string | undefined;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_u: string, init: RequestInit) => {
+        body = init.body as string;
+        return new Response(JSON.stringify({ access_token: 'AT' }), { status: 200 });
+      }),
+    );
+    await exchangeCode({
+      tokenEndpoint: 'https://x/t',
+      code: 'c',
+      codeVerifier: 'v',
+      clientId: 'CID',
+      clientSecret: 'SEC',
+      redirectUri: 'https://a/cb',
+    });
+    expect(new URLSearchParams(body).get('client_secret')).toBe('SEC');
+    vi.unstubAllGlobals();
+  });
+
+  it('exchangeCode handles response without expires_in (expiresAt=0)', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response(JSON.stringify({ access_token: 'AT' }), { status: 200 })),
+    );
+    const r = await exchangeCode({
+      tokenEndpoint: 'https://x/t',
+      code: 'c',
+      codeVerifier: 'v',
+      clientId: 'CID',
+      redirectUri: 'https://a/cb',
+    });
+    expect(r.expiresAt).toBe(0);
+    vi.unstubAllGlobals();
+  });
+
+  it('refreshAccessToken posts refresh_token grant', async () => {
+    let body: string | undefined;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_u: string, init: RequestInit) => {
+        body = init.body as string;
+        return new Response(JSON.stringify({ access_token: 'NEW', expires_in: 60 }), {
+          status: 200,
+        });
+      }),
+    );
+    const r = await refreshAccessToken({
+      tokenEndpoint: 'https://x/t',
+      refreshToken: 'RT',
+      clientId: 'CID',
+    });
+    expect(r.accessToken).toBe('NEW');
+    expect(new URLSearchParams(body).get('grant_type')).toBe('refresh_token');
+    vi.unstubAllGlobals();
+  });
+
+  it('exchangeCode throws on HTTP error', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response('boom', { status: 400 })),
+    );
+    await expect(
+      exchangeCode({
+        tokenEndpoint: 'https://x/t',
+        code: 'c',
+        codeVerifier: 'v',
+        clientId: 'CID',
+        redirectUri: 'https://a/cb',
+      }),
+    ).rejects.toThrow(/400/);
+    vi.unstubAllGlobals();
+  });
+});

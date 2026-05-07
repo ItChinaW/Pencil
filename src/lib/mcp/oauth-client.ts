@@ -92,3 +92,83 @@ export async function registerClient(
   if (!data.client_id) throw new Error('注册响应缺少 client_id');
   return data;
 }
+
+// ─── 3) Token Exchange & Refresh ─────────────────────────────────────────────
+
+export interface TokenResponse {
+  accessToken: string;
+  refreshToken?: string;
+  /** ms timestamp，0 表示未告知过期 */
+  expiresAt: number;
+  scope?: string;
+}
+
+interface RawTokenResponse {
+  access_token: string;
+  refresh_token?: string;
+  expires_in?: number;
+  scope?: string;
+  token_type?: string;
+}
+
+function toTokenResponse(raw: RawTokenResponse): TokenResponse {
+  return {
+    accessToken: raw.access_token,
+    refreshToken: raw.refresh_token,
+    expiresAt: raw.expires_in ? Date.now() + raw.expires_in * 1000 : 0,
+    scope: raw.scope,
+  };
+}
+
+export async function exchangeCode(args: {
+  tokenEndpoint: string;
+  code: string;
+  codeVerifier: string;
+  clientId: string;
+  clientSecret?: string;
+  redirectUri: string;
+}): Promise<TokenResponse> {
+  const body = new URLSearchParams({
+    grant_type: 'authorization_code',
+    code: args.code,
+    code_verifier: args.codeVerifier,
+    client_id: args.clientId,
+    redirect_uri: args.redirectUri,
+  });
+  if (args.clientSecret) body.set('client_secret', args.clientSecret);
+
+  const res = await fetch(args.tokenEndpoint, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body,
+  });
+  if (!res.ok) {
+    const text = await res.text().catch(() => '');
+    throw new Error(`Token 交换失败：HTTP ${res.status} ${text}`);
+  }
+  return toTokenResponse((await res.json()) as RawTokenResponse);
+}
+
+export async function refreshAccessToken(args: {
+  tokenEndpoint: string;
+  refreshToken: string;
+  clientId: string;
+  clientSecret?: string;
+}): Promise<TokenResponse> {
+  const body = new URLSearchParams({
+    grant_type: 'refresh_token',
+    refresh_token: args.refreshToken,
+    client_id: args.clientId,
+  });
+  if (args.clientSecret) body.set('client_secret', args.clientSecret);
+
+  const res = await fetch(args.tokenEndpoint, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body,
+  });
+  if (!res.ok) {
+    throw new Error(`Token 刷新失败：HTTP ${res.status}`);
+  }
+  return toTokenResponse((await res.json()) as RawTokenResponse);
+}

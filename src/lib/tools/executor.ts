@@ -5,21 +5,33 @@ import {
   getAuthenticatedUser,
   listRepos,
   getFileContent,
+  getRepo,
   listIssues,
   createIssue,
   listPullRequests,
   upsertFile,
 } from '@/lib/connectors/github-api';
+import {
+  createPagesDeployment,
+  createPagesProject,
+  getPagesDeployment,
+  getPagesDeploymentLogs,
+  getPagesProject,
+  listCloudflareAccounts,
+} from '@/lib/connectors/cloudflare-pages-api';
+import type { ToolDefinition } from './github-tools';
 import { ensureFreshToken, getToken as getMcpToken } from '@/lib/mcp/token-store';
 import { McpClient } from '@/lib/mcp/mcp-client';
+import { analyzeWebsiteDeploymentRequest } from './deployment-tools';
+import { runDeployment, isDeployError } from '@/lib/deploy';
+import type { DeployEvent } from '@/lib/deploy';
+
+export type { ToolDefinition };
 
 export interface ToolCall {
   id: string;
   type: 'function';
-  function: {
-    name: string;
-    arguments: string; // JSON string
-  };
+  function: { name: string; arguments: string };
 }
 
 export interface ToolResult {
@@ -30,12 +42,19 @@ export interface ToolResult {
 
 export interface ConnectorTokens {
   github?: string;
+  gmail?: string;
 }
 
-/**
- * 执行单个工具调用，返回结果字符串（JSON 或错误信息）
- */
-export async function executeTool(call: ToolCall, tokens: ConnectorTokens): Promise<ToolResult> {
+export interface ExecuteToolOptions {
+  /** Called by long-running tools (e.g. deploy) to stream progress events. */
+  onEvent?: (event: DeployEvent) => void;
+}
+
+export async function executeTool(
+  call: ToolCall,
+  tokens: ConnectorTokens,
+  options: ExecuteToolOptions = {},
+): Promise<ToolResult> {
   const name = call.function.name;
   let args: Record<string, unknown> = {};
   try {
@@ -51,13 +70,42 @@ export async function executeTool(call: ToolCall, tokens: ConnectorTokens): Prom
   try {
     let result: unknown;
 
-    // ── 远程 MCP 工具 ────────────────────────────────────────────────────────
-    if (name.startsWith('mcp__')) {
+    if (name === 'app_analyze_website_deployment_request') {
+      result = analyzeWebsiteDeploymentRequest({
+        user_request: args.user_request as string | undefined,
+        repository_hint: args.repository_hint as string | undefined,
+        cloudflare_project_hint: args.cloudflare_project_hint as string | undefined,
+      });
+    } else if (name === 'deploy_repo_to_pages') {
+      result = await runDeployment(
+        {
+          owner: args.owner as string,
+          repo: args.repo as string,
+          branch: args.branch as string | undefined,
+          projectName: args.projectName as string | undefined,
+        },
+        {
+          getCloudflareToken: async () => {
+            const rec = await getMcpToken('cloudflare-api');
+            if (!rec) return null;
+            return ensureFreshToken('cloudflare-api');
+          },
+          getGithubToken: async () => tokens.github ?? null,
+          listAccounts: listCloudflareAccounts,
+          getRepo: (token, owner, repo) => getRepo(token, owner, repo),
+          getProject: getPagesProject,
+          createProject: createPagesProject,
+          createDeployment: createPagesDeployment,
+          getDeployment: getPagesDeployment,
+          getDeploymentLogs: getPagesDeploymentLogs,
+          sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
+          now: () => Date.now(),
+        },
+        options.onEvent ?? (() => {}),
+      );
+    } else if (name.startsWith('mcp__')) {
       const parts = name.split('__');
-      // mcp__<serverId>__<toolName...>
-      if (parts.length < 3) {
-        throw new Error(`MCP 工具名格式错误：${name}`);
-      }
+      if (parts.length < 3) throw new Error(`MCP 工具名格式错误：${name}`);
       const serverId = parts[1];
       const toolName = parts.slice(2).join('__');
       const record = await getMcpToken(serverId);
@@ -70,11 +118,9 @@ export async function executeTool(call: ToolCall, tokens: ConnectorTokens): Prom
       } finally {
         client.close();
       }
-      // ── GitHub 工具 ──────────────────────────────────────────────────────────
     } else if (name.startsWith('github_')) {
       const token = tokens.github;
       if (!token) throw new Error('GitHub 未连接，请先在连接应用中连接 GitHub');
-
       switch (name) {
         case 'github_get_user':
           result = await getAuthenticatedUser(token);
@@ -126,76 +172,8 @@ export async function executeTool(call: ToolCall, tokens: ConnectorTokens): Prom
         default:
           result = { error: `未知 GitHub 工具：${name}` };
       }
-    }
-
-    // ── Gmail 工具 ───────────────────────────────────────────────────────────
-    else if (name.startsWith('gmail_')) {
-      const token = tokens.gmail;
-      if (!token) throw new Error('Gmail 未连接，请先在连接应用中连接 Gmail');
-
-      switch (name) {
-        case 'gmail_get_profile':
-          result = await getGmailProfile(token);
-          break;
-
-        case 'gmail_list_messages': {
-          const list = await gmailListMessages(token, {
-            q: args.q as string | undefined,
-            maxResults: (args.maxResults as number) ?? 10,
-          });
-          // 批量获取摘要信息
-          const previews = await Promise.all(
-            (list.messages ?? []).slice(0, 10).map(async (ref) => {
-              const msg = await getMessage(token, ref.id, 'metadata');
-              return {
-                id: ref.id,
-                from: getHeader(msg.payload, 'from'),
-                subject: getHeader(msg.payload, 'subject'),
-                date: getHeader(msg.payload, 'date'),
-                snippet: msg.snippet,
-                unread: msg.labelIds?.includes('UNREAD') ?? false,
-              };
-            }),
-          );
-          result = previews;
-          break;
-        }
-
-        case 'gmail_get_message': {
-          const msg = await getMessage(token, args.messageId as string, 'full');
-          result = {
-            id: msg.id,
-            from: getHeader(msg.payload, 'from'),
-            to: getHeader(msg.payload, 'to'),
-            subject: getHeader(msg.payload, 'subject'),
-            date: getHeader(msg.payload, 'date'),
-            snippet: msg.snippet,
-            body: extractBody(msg.payload).slice(0, 3000), // 限制长度
-          };
-          break;
-        }
-
-        case 'gmail_send_email':
-          result = await sendEmail(token, {
-            to: args.to as string,
-            subject: args.subject as string,
-            body: args.body as string,
-          });
-          break;
-
-        case 'gmail_mark_as_read':
-          await markAsRead(token, args.messageId as string);
-          result = { success: true, messageId: args.messageId };
-          break;
-
-        case 'gmail_archive_message':
-          await archiveMessage(token, args.messageId as string);
-          result = { success: true, messageId: args.messageId };
-          break;
-
-        default:
-          result = { error: `未知 Gmail 工具：${name}` };
-      }
+    } else if (name.startsWith('gmail_')) {
+      result = { error: `Gmail 工具尚未接入执行器：${name}` };
     } else {
       result = { error: `未知工具：${name}` };
     }
@@ -206,6 +184,13 @@ export async function executeTool(call: ToolCall, tokens: ConnectorTokens): Prom
       content: typeof result === 'string' ? result : JSON.stringify(result, null, 2),
     };
   } catch (e) {
+    if (isDeployError(e)) {
+      return {
+        tool_call_id: call.id,
+        role: 'tool',
+        content: JSON.stringify(e.toJSON()),
+      };
+    }
     return {
       tool_call_id: call.id,
       role: 'tool',

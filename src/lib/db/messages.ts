@@ -1,4 +1,5 @@
 import { v4 as uuid } from 'uuid';
+import type { DeployEvent } from '@/lib/deploy/events';
 import type { Message, MessageStatus, ModelRef, Role } from '@/types';
 import { getDB } from './index';
 
@@ -6,18 +7,22 @@ export async function appendMessage(input: {
   conversationId: string;
   role: Role;
   content: string;
+  reasoningContent?: string;
   status: MessageStatus;
   modelRef?: ModelRef;
   errorMessage?: string;
+  deployEvents?: DeployEvent[];
 }): Promise<Message> {
   const m: Message = {
     id: uuid(),
     conversationId: input.conversationId,
     role: input.role,
     content: input.content,
+    reasoningContent: input.reasoningContent,
     status: input.status,
     modelRef: input.modelRef,
     errorMessage: input.errorMessage,
+    deployEvents: input.deployEvents,
     createdAt: Date.now(),
   };
   await getDB().messages.add(m);
@@ -33,7 +38,9 @@ export async function listMessages(conversationId: string): Promise<Message[]> {
 
 export async function updateMessage(
   id: string,
-  patch: Partial<Pick<Message, 'content' | 'status' | 'errorMessage'>>,
+  patch: Partial<
+    Pick<Message, 'content' | 'reasoningContent' | 'status' | 'errorMessage' | 'deployEvents'>
+  >,
 ): Promise<void> {
   await getDB().messages.update(id, patch);
 }
